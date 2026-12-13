@@ -41,7 +41,7 @@ make db       # local Postgres on 127.0.0.1:54329
 make run      # API on http://127.0.0.1:8000 (applies migrations first)
 ```
 
-`make test` runs the suite (171 tests). The agent, meal-photo reading, plan drafting
+`make test` runs the suite (172 tests). The agent, meal-photo reading, plan drafting
 and review narratives need a model server configured in `.env` (see the README);
 everything else works without one. **Do not read, print or commit `.env`**: it holds
 the model gateway's token.
@@ -51,24 +51,47 @@ the model gateway's token.
 | Client | How |
 |---|---|
 | Web app in development (Vite, Next) | Proxy `/v1` to `http://127.0.0.1:8000` in the dev server (no CORS needed), **or** set `FITNESS_CORS_ORIGINS=http://localhost:5173` in `.env` and restart. Exact origins only, comma-separated, no wildcard. |
-| iOS Simulator | The simulator shares its host's network, so `http://127.0.0.1:8000` works when the API runs on the same Mac. Plain HTTP to it needs an App Transport Security exception for local networking. If the API runs on another machine, use an SSH tunnel to that machine's port 8000 rather than exposing the API. |
-| A real phone | **Not possible yet, by design.** See below. |
+| iOS Simulator on the backend's own machine | `http://127.0.0.1:8000`; plain HTTP needs an App Transport Security exception for local networking. |
+| Another device on the same network (a Mac, a real phone) | The owner runs `make run-lan`, which listens on all interfaces at port 8000 and requires an access token. Ask them for the host's address and the token; see below. |
 
-### There is no sign-in yet (read this before designing)
+### Access: one shared token, no sign-in yet (read this before designing)
 
-The API runs in `auth_mode = dev`: every request is the same single user, with no
-credentials. That is why it listens on loopback only.
+The API runs in `auth_mode = dev`: every request is the same single user. There are
+two ways it is run:
 
-- **Do not expose it** on a LAN or the internet, and do not bind it to `0.0.0.0` to
-  make a phone work. It holds health data and has no access control.
-- Real identity is planned through the household's R2P engine (its M25 milestone):
-  the client signs in to R2P with a device-code flow, obtains an app-bound token, and
-  sends it as `Authorization: Bearer <token>`; this backend validates it and maps it
-  to a user. None of that is built on either side.
-- **Design for it now:** put the base URL and an optional bearer token behind one API
-  client module, treat `401` as "signed out", and do not assume a single user in
-  navigation or local storage keys. Every row is already owned by a user id, so
-  multi-user needs no API shape changes.
+- `make run`: loopback only, no credentials.
+- `make run-lan`: reachable on the local network. Every `/v1` request must send
+  `Authorization: Bearer <token>`, where the token is `FITNESS_API_TOKEN` from the
+  backend's `.env`. Without it the answer is `401`:
+  `{"error": {"code": "unauthorized", "message": "missing or wrong access token"}}`.
+  `/healthz`, `/docs` and `/openapi.json` need no token.
+
+Rules for the token:
+
+- It is a secret that gives full access to one person's health data. Get it from the
+  owner out of band. Keep it out of source control, logs, URLs and screenshots: an
+  untracked env file for a web dev server, the Keychain or an untracked `.xcconfig`
+  on iOS. Never ship it inside a distributed build.
+- Traffic is plain HTTP, so it is only for a trusted home network. Do not forward the
+  port to the internet. iOS needs an App Transport Security exception for the host
+  (`NSAllowsLocalNetworking`, or an exception for that address), in debug builds only.
+- A browser app on another origin also needs that origin listed in the backend's
+  `FITNESS_CORS_ORIGINS`, or use your dev server's proxy and add the header there
+  (which also keeps the token out of the browser).
+- Images (`…/meal-drafts/{id}/images/{image_id}`) need the header too, so a plain
+  `<img src>` will not load them: fetch them and use a blob URL.
+- The interactive `/docs` page cannot send the token; use `curl` or your client.
+
+This token is a stopgap. Real identity is planned through the household's R2P engine
+(its M25 milestone): the client signs in to R2P with a device-code flow, obtains an
+app-bound token and sends it as `Authorization: Bearer <token>`; this backend
+validates it and maps it to a user. None of that is built on either side.
+
+- **Design for it now:** put the base URL and the bearer token behind one API client
+  module, treat `401` as "signed out", and do not assume a single user in navigation
+  or local storage keys. Moving to R2P then changes where the token comes from, not
+  how it is sent. Every row is already owned by a user id, so multi-user needs no
+  API shape changes.
 - There is no user switcher and no registration endpoint. Do not build one.
 
 ## 3. Conventions
@@ -284,8 +307,9 @@ edges.
 - A scheduled event is a plan. Logging a workout marks its event `completed`
   automatically; a past planned event shows `missed: true` and nothing is recorded.
   Do not offer "mark as done" on an event: offer "log this workout".
-- `GET /v1/calendar.ics` is an unauthenticated feed. Do not link it from a deployed
-  client until sign-in exists.
+- `GET /v1/calendar.ics` needs the access token when one is set, so calendar apps
+  (which cannot send headers) cannot subscribe to it in that mode. Do not build a
+  "subscribe" button yet.
 
 ### Recovery and coaching
 
@@ -460,9 +484,9 @@ Plan around these; do not fake them in the client.
 
 | Missing | Effect on a client |
 |---|---|
-| Sign-in and multiple users | Single user on loopback only. See section 2 |
+| Sign-in and multiple users | One user, one shared access token. See section 2 |
 | Push or any delivery of notices | Poll the inbox |
-| Real-device access | Simulator or same-machine browser only |
+| Access from outside the home network | Local network only, plain HTTP |
 | Token-by-token streaming | Agent messages arrive whole |
 | Background jobs for model calls | Model calls are long synchronous requests; there is no job id to poll, except that a meal draft is saved first and can be re-extracted |
 | Pagination | Bound lists by date or `limit` |

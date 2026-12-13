@@ -11,6 +11,8 @@ from pathlib import Path
 
 import httpx
 
+from fitness.config import client_headers
+
 
 def main() -> None:
     parser = argparse.ArgumentParser()
@@ -24,7 +26,7 @@ def main() -> None:
     if not args.text and not args.photo:
         raise SystemExit("give a description, --photo, or both")
     args.photo = [p.expanduser() for p in args.photo]
-    api = httpx.Client(base_url=args.url, timeout=660)
+    api = httpx.Client(base_url=args.url, timeout=660, headers=client_headers())
 
     files = [("images", (p.name, p.read_bytes(), "application/octet-stream")) for p in args.photo]
     data = {"text": args.text} if args.text else {}

@@ -1,4 +1,4 @@
-.PHONY: setup db db-stop migrate run test lint openapi eval
+.PHONY: setup db db-stop migrate run run-lan test lint openapi eval
 
 setup:
 	uv sync
@@ -15,6 +15,12 @@ migrate: db
 
 run: migrate
 	uv run uvicorn fitness.app:create_app --factory --host 127.0.0.1 --port 8000 --reload
+
+# Reachable from other devices on the network. Refuses to start without an access
+# token, because the API has no sign-in of its own.
+run-lan: migrate
+	@grep -Eq '^FITNESS_API_TOKEN=.{32,}' .env || { echo "Set FITNESS_API_TOKEN in .env first (at least 32 characters)"; exit 1; }
+	uv run uvicorn fitness.app:create_app --factory --host 0.0.0.0 --port 8000
 
 test: db
 	uv run pytest

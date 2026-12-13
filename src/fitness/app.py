@@ -1,3 +1,4 @@
+import hmac
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -40,6 +41,29 @@ def create_app() -> FastAPI:
             scheduler.stop()
 
     app = FastAPI(title="Fitness API", version="0.1.0", lifespan=lifespan)
+
+    token = get_settings().api_token
+    if token:
+        expected = f"Bearer {token}".encode()
+
+        @app.middleware("http")
+        async def require_token(request: Request, call_next):
+            # Preflight requests carry no credentials; CORS (added below, so it runs
+            # first) answers them for allowed origins.
+            if request.url.path.startswith("/v1") and request.method != "OPTIONS":
+                sent = request.headers.get("authorization", "").encode()
+                if not hmac.compare_digest(sent, expected):
+                    return JSONResponse(
+                        status_code=401,
+                        content={
+                            "error": {
+                                "code": "unauthorized",
+                                "message": "missing or wrong access token",
+                            }
+                        },
+                        headers={"WWW-Authenticate": "Bearer"},
+                    )
+            return await call_next(request)
 
     origins = [o.strip() for o in get_settings().cors_origins.split(",") if o.strip()]
     if origins:

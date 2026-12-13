@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     # from cron instead, or not at all.
     proactive_interval_seconds: float = 300
 
+    # When set, every /v1 request must carry "Authorization: Bearer <this>". Required
+    # before listening on anything but loopback: in dev auth mode whoever can reach the
+    # API is the user. A stopgap until R2P identity replaces it.
+    api_token: str | None = None
+
     # Browser origins allowed to call the API, comma-separated, for a web front end
     # served from somewhere else (e.g. "http://localhost:5173"). Empty: same-origin only.
     cors_origins: str = ""
@@ -48,3 +53,9 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def client_headers() -> dict[str, str]:
+    """Headers the bundled scripts send so they keep working when an API token is set."""
+    token = get_settings().api_token
+    return {"Authorization": f"Bearer {token}"} if token else {}

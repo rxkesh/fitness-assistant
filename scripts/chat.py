@@ -11,13 +11,15 @@ import json
 
 import httpx
 
+from fitness.config import client_headers
+
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("workflow", nargs="?", default="coach")
     parser.add_argument("--url", default="http://127.0.0.1:8000")
     args = parser.parse_args()
-    api = httpx.Client(base_url=args.url, timeout=660)
+    api = httpx.Client(base_url=args.url, timeout=660, headers=client_headers())
 
     session = api.post("/v1/agent/sessions", json={"workflow": args.workflow})
     session.raise_for_status()

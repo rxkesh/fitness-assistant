@@ -45,3 +45,33 @@ def test_other_origins_are_refused_unless_named(app, monkeypatch):
     finally:
         monkeypatch.undo()
         get_settings.cache_clear()
+
+
+def test_access_token_guards_the_api_when_set(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from fitness.app import create_app
+    from fitness.config import get_settings
+
+    monkeypatch.setenv("FITNESS_API_TOKEN", "t" * 40)
+    monkeypatch.setenv("FITNESS_CORS_ORIGINS", "http://localhost:5173")
+    get_settings.cache_clear()
+    try:
+        c = TestClient(create_app())
+        assert c.get("/healthz").status_code == 200
+        r = c.get("/v1/profile")
+        assert r.status_code == 401 and r.json()["error"]["code"] == "unauthorized"
+        assert c.get("/v1/profile", headers={"Authorization": "Bearer wrong"}).status_code == 401
+        assert c.get("/v1/calendar.ics").status_code == 401
+        ok = {"Authorization": "Bearer " + "t" * 40}
+        assert c.get("/v1/profile", headers=ok).status_code == 200
+        # A browser's preflight has no token and must still be answered.
+        ask = {"Origin": "http://localhost:5173", "Access-Control-Request-Method": "GET"}
+        assert c.options("/v1/profile", headers=ask).status_code == 200
+        # The refusal itself is readable by the allowed page.
+        r = c.get("/v1/profile", headers={"Origin": "http://localhost:5173"})
+        assert r.status_code == 401
+        assert r.headers["access-control-allow-origin"] == "http://localhost:5173"
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()

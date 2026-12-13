@@ -403,6 +403,28 @@ from the same table.
 prompt the evaluation was run against, and I left that for when there is a client to
 show them in.
 
+## Network access before R2P identity
+
+**A shared access token for use on the local network.** The front end is being built
+on a second device before the backend becomes an R2P app, so the API has to be
+reachable beyond loopback while `auth_mode` is still `dev` (whoever reaches it is the
+user). `FITNESS_API_TOKEN`, when set, makes every `/v1` request require
+`Authorization: Bearer <token>`; `make run-lan` binds to all interfaces and refuses
+to start without one. `make run` is unchanged (loopback, no token).
+
+- Chosen over opening it with no credentials because any device on the network could
+  otherwise read and change health data, and over an SSH tunnel because the machine
+  runs no SSH server.
+- Clients already send a bearer token, which is the shape R2P identity will use, so
+  the later switch changes where the token comes from, not the client's plumbing.
+- Limits, accepted for now: one token for everyone, plain HTTP (the token and data
+  are readable by anything that can observe the network), no rotation other than
+  editing `.env` and restarting. `/docs` and `/openapi.json` stay open; the spec is
+  public in the repository.
+- The `.ics` feed is covered by the token, so calendar apps cannot subscribe to it
+  in this mode.
+- To be removed when R2P identity lands.
+
 ## Conventions
 
 - **Transactions:** services flush, callers commit. A REST route commits once at the

@@ -11,6 +11,8 @@ from datetime import date, timedelta
 
 import httpx
 
+from fitness.config import client_headers
+
 
 def fail(r: httpx.Response) -> None:
     raise SystemExit(f"{r.status_code}: {r.json().get('error', {}).get('message', r.text)}")
@@ -25,7 +27,7 @@ def main() -> None:
     )
     parser.add_argument("--url", default="http://127.0.0.1:8000")
     args = parser.parse_args()
-    api = httpx.Client(base_url=args.url, timeout=1500)
+    api = httpx.Client(base_url=args.url, timeout=1500, headers=client_headers())
 
     body = {"start_date": args.start.isoformat(), "days": args.days, "notes": args.notes}
     print("Drafting (this waits for the model)...")

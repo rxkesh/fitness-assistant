@@ -178,6 +178,10 @@ To try it from a terminal: `make run`, then `uv run python scripts/chat.py`. See
 
 Building a client (web, iOS)? Start with [docs/frontend-guide.md](docs/frontend-guide.md).
 
+`make run` listens on this machine only. `make run-lan` makes the API reachable from
+other devices on the local network; it requires `FITNESS_API_TOKEN` in `.env`, which
+every `/v1` request must then send as `Authorization: Bearer <token>`.
+
 `compose.yaml` and `Dockerfile` describe the single-host deployment (API + Postgres).
 
 ## Layout
