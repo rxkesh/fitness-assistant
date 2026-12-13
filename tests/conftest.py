@@ -7,6 +7,7 @@ os.environ["FITNESS_USDA_API_KEY"] = ""
 os.environ["FITNESS_INFERENCE_BASE_URL"] = ""
 os.environ["FITNESS_INFERENCE_MODEL"] = ""
 os.environ["FITNESS_INFERENCE_API_KEY"] = ""
+os.environ["FITNESS_CORS_ORIGINS"] = ""
 os.environ["FITNESS_PROACTIVE_INTERVAL_SECONDS"] = "0"  # tests run the checks themselves
 
 import pytest

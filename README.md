@@ -176,6 +176,8 @@ email or message delivery yet.
 To try it from a terminal: `make run`, then `uv run python scripts/chat.py`. See
 [docs/testing.md](docs/testing.md) for what to test by hand.
 
+Building a client (web, iOS)? Start with [docs/frontend-guide.md](docs/frontend-guide.md).
+
 `compose.yaml` and `Dockerfile` describe the single-host deployment (API + Postgres).
 
 ## Layout

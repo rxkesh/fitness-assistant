@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     # from cron instead, or not at all.
     proactive_interval_seconds: float = 300
 
+    # Browser origins allowed to call the API, comma-separated, for a web front end
+    # served from somewhere else (e.g. "http://localhost:5173"). Empty: same-origin only.
+    cors_origins: str = ""
+
     usda_api_key: str | None = None
     usda_base_url: str = "https://api.nal.usda.gov/fdc/v1"
 

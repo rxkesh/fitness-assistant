@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
@@ -39,6 +40,17 @@ def create_app() -> FastAPI:
             scheduler.stop()
 
     app = FastAPI(title="Fitness API", version="0.1.0", lifespan=lifespan)
+
+    origins = [o.strip() for o in get_settings().cors_origins.split(",") if o.strip()]
+    if origins:
+        # Named origins only, never "*": the API has no sign-in, so the list of pages
+        # allowed to call it is the only thing between a random website and the data.
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
 
     @app.exception_handler(DomainError)
     def domain_error(request: Request, exc: DomainError) -> JSONResponse:
