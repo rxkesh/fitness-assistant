@@ -1,0 +1,29 @@
+# Single-host deployment: API + PostgreSQL. A background worker joins when the first
+# job-driven feature lands.
+services:
+  api:
+    build: .
+    environment:
+      FITNESS_DATABASE_URL: postgresql+psycopg://fitness:fitness@db:5432/fitness
+      FITNESS_AUTH_MODE: dev
+      FITNESS_USDA_API_KEY: ${FITNESS_USDA_API_KEY:-}
+    ports:
+      # Loopback only: dev auth mode trusts every caller as the single local user.
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: fitness
+      POSTGRES_PASSWORD: fitness
+      POSTGRES_DB: fitness
+    volumes:
+      - ./fitness-data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fitness"]
+      interval: 2s
+      timeout: 2s
+      retries: 15

@@ -1,0 +1,429 @@
+# Decisions
+
+The starting point was the "personal fitness intelligence platform" proposal. Its core
+is adopted as is: modular monolith, API-first, PostgreSQL, the AI is never the source of
+truth, integrations behind protocols, user-scoped records, provenance, missing ≠ zero.
+This file records the concrete choices made while building, especially the departures.
+
+## Departures from the proposal
+
+**Synchronous SQLAlchemy, not async.** Domain services are plain functions over a
+`Session`; FastAPI runs them in its threadpool. For a personal-scale app this removes a
+class of async-ORM pitfalls and makes services trivially callable from a worker or an
+agent tool. Agent streaming (SSE) and inference calls can be `async` at the edge when
+they arrive, without changing the services.
+
+**One `observations` table instead of `goal_measurements` + `health_observations`.**
+Body weight, resting heart rate, sleep, steps, etc. are all "a scalar measured at a
+time, from some source". Goals point at a metric kind and derive progress from
+observations, so a measurement is never stored twice. Wearable ingestion later is just
+another `source`, deduplicated on `(user, source, external_id)`. Canonical units live in
+`observations/metrics.py`.
+
+**Meals store their `local_date`.** The calendar day is computed from the user's
+timezone when the meal is logged and then stored. Daily analytics group on it directly,
+and travelling or changing timezone later never moves old meals to another day.
+
+**Explicit day completeness.** "Missing ≠ zero" needs a way to tell an unlogged day
+from a fast, and a fully logged day from "only logged breakfast". Days carry an optional
+user mark:
+- no meals, no mark → *missing*, excluded from averages;
+- marked *partial* → excluded;
+- marked *complete* with no meals → a real zero;
+- meals, no mark → counted.
+
+A nutrient is also left out of a day's average when any item that day has no value for
+it, and every summary reports how many days each number rests on.
+
+**Fixed nutrient columns, not a `nutrient_values` EAV table.** kcal, protein, carbs,
+fat, fiber are columns on foods (per 100 g), meal items (absolute snapshot) and targets.
+NULL means unknown. Micronutrients are deferred; when needed they fit a JSONB column
+without disturbing this.
+
+**Foods are per-user catalog rows.** An imported USDA food is copied into the user's
+catalog; meal items snapshot the nutrients at log time and keep them even if the food is
+later edited or deleted.
+
+**Floats for quantities.** Nutrition data is not accounting data; `double precision`
+avoids Decimal friction, and values are rounded to 2 places at write.
+
+**String columns validated in the API layer, no database enums.** Adding a meal type or
+goal category is a code change, not a migration.
+
+**Summary windows end yesterday by default.** Today is usually half-logged; including it
+would drag every average down.
+
+**Branded foods measured in millilitres are skipped** in the USDA adapter. Their values
+are per 100 ml and cannot be converted to per-100-g without a density.
+
+**One `exercise_sets` table with typed measurement columns.** Instead of a per-activity
+JSON payload, every performed effort is a row with nullable `reps`, `weight_kg`,
+`duration_s`, `distance_m`, `rpe`. A lifting set fills reps and weight; a run is one
+"set" with distance and duration. The exercise's modality decides which are required.
+This keeps everything queryable with plain SQL; sport-specific extras (power, cadence,
+heart rate) can be added as columns when a source for them exists.
+
+**Sessions snapshot their plan.** A session started from a template or program slot
+copies the planned exercises and targets into itself. Planned-vs-actual is computed from
+that copy, so editing a template later never rewrites how an old workout scored.
+
+**Programs are versioned sequences, advanced by completed work.** A program is an
+ordered list of workout and rest slots with no weekdays. Changing the slots creates a
+new immutable version. "Next workout" is the slot after the last session logged against
+the current version, so a missed day delays the sequence instead of skipping a workout.
+Placing workouts on dates is the scheduling milestone's job.
+
+**Exercises with history are archived, not deleted,** so old sessions and progress
+charts keep their meaning.
+
+**Only working sets count** towards volume, records and adherence; warm-ups are stored
+but ignored. Adherence is capped per exercise per session, so extra sets do not offset
+skipped ones. Estimated 1RM uses Epley and ignores sets above 12 reps.
+
+**Built only what a finished milestone needs.** Object storage, assets, background jobs,
+domain events and audit logs from the proposal are not here yet; each arrives with the
+first feature that uses it (assets with photo ingestion, jobs/events with proactive
+coaching, audit with agent actions).
+
+## Agent runtime
+
+**The agent is a client of the domain services.** A tool is an existing service function
+plus a pydantic argument model; REST routes and tools call the same code. There is no
+agent-only write path and no SQL in tools.
+
+**Three tool policies.** `read` tools run immediately. `approval` tools (log a meal or
+workout, record a measurement, set targets, create or change goals, templates and
+programs) only create a `proposed_actions` row. `auto` tools are low-stakes writes that
+run immediately but still leave an action row: importing a food, adding an exercise,
+remembering a preference. The user can switch `log_meal`, `log_workout` and
+`record_observation` to `auto`; nothing else is switchable.
+
+**Proposals are dry-run when made.** The handler runs inside a savepoint that is always
+rolled back. That validates the action against real data, so the model learns
+immediately that an id is wrong, and gives the user a preview of the result. On approval
+the stored arguments are re-validated and executed with an idempotency key derived from
+the action id, under a row lock, so an action can never apply twice.
+
+**No `tool_invocations` table.** Tool calls and their results are stored as transcript
+messages tied to a run, which already is the invocation log. `proposed_actions` is the
+audit trail for writes and survives deletion of its session.
+
+**Runs are synchronous, with an SSE variant.** `POST .../runs` returns when the agent is
+done; `.../runs/stream` emits step-level events (not tokens) as they happen. The
+proposal's background runs with a separate events endpoint wait for the job worker,
+which nothing needs yet.
+
+**Context is assembled, not accumulated.** Every run starts from a fresh, deterministic
+snapshot (profile, active preferences, goals, today's and last week's nutrition and
+training, next workout), visible at `GET /v1/agent/context`. History and detail are
+fetched through tools. Conversation history is the last 60 messages of the session;
+failed runs are stored but left out of it.
+
+**What the agent remembers is unconfirmed.** `remember_preference` always stores
+`source: inferred`. Only the user, through the profile API, can confirm one.
+
+**Workflows, not agents.** `coach`, `nutrition` and `training` are instruction text plus
+a tool subset over the one runtime. A tool outside the subset does not exist for that
+workflow.
+
+**Failure handling.** Bad tool calls (unknown tool, invalid arguments, domain errors)
+go back to the model as data. A model outage fails the run and nothing else. A run
+stops after 8 model steps.
+
+**Guardrails live in the backend, not the prompt.** Running real models showed which
+rules a prompt cannot be trusted to hold, so these are enforced in code:
+- A meal item the agent supplies numbers for is recorded as `ai_estimated` unless the
+  model says the user gave them. `user_confirmed` is not a field the model can set: it
+  is true only when the user approved that exact action.
+- The agent cannot propose a calorie target below 1200 kcal a day or a body-weight goal
+  faster than 1 kg a week; the tool refuses and tells the model to explain. A dated
+  body-weight goal with no weight on record is refused too, since the rate cannot be
+  checked and the target would be a guess. A person can
+  still set any target themselves through the API.
+
+**R2P is consumed as a client app.** The backend uses the Gateway's OpenAI-compatible
+`/v1/chat/completions` with a bearer token and the household root certificate, and
+runs tools itself (R2P forwards client tools; it does not execute them). It sends
+`X-R2P-Context: fitness-<session id>` so R2P can keep each conversation's context warm.
+It never loads or unloads models and never calls the Control Plane. R2P's own stored
+chats, server-side tools and web calls are not used: conversation state, tools and
+approvals belong to this application.
+
+**Not built yet:** web search and page-fetch tools (R2P offers `/v1/web/search` and
+`/v1/web/read`, which return content marked untrusted; wiring them in is a natural next
+step), delete tools, and token streaming.
+
+## AI meal ingestion
+
+**A draft is a separate thing from a meal.** `POST /v1/nutrition/meal-drafts` stores the
+description and photos, asks a model for a structured reading, and returns a
+`meal_draft`. It counts toward nothing. `confirm` builds an ordinary `MealIn` from it
+and calls the same `log_meal` as every other path (idempotent on the draft id).
+Drafts are not proposed actions: an action is approve-or-reject, while a draft is
+meant to be edited item by item first.
+
+**The model only extracts.** One call, one tool (`report_meal`), no tools with effects.
+Its output is validated, sent back once if invalid, and otherwise the draft is marked
+`failed` with its inputs kept, so it can be extracted again or filled in by hand.
+The description and any text in photos are passed as data inside the user message.
+
+**Provenance survives review.** Each item keeps the model's original `estimate`. When
+logged: unchanged numbers are `ai_estimated` (or `nutrition_label` when the model
+read them off a label in a photo), numbers the user changed are
+`user_entered`, an item swapped for a catalog food is computed from that food.
+`user_confirmed` is true because confirming is the user's act.
+
+**Catalog matching is conservative.** If exactly one catalog food matches the item's
+search term it is used (measured numbers beat estimates) and shown; with several
+candidates none is picked and all are offered as `matches`.
+
+**Arithmetic checks, not trust.** Items are flagged when the numbers cannot be right:
+more calories than pure fat, macros adding up to more than the calories or more than
+the weight. Too-few-macros is not flagged, because alcohol has calories of its own.
+These catch impossible numbers, not merely wrong ones (a real run estimated half a
+large pizza at 550 kcal, which no arithmetic can catch).
+
+**Photos** are decoded, rotated, stripped of metadata (EXIF can carry a location),
+downscaled to 1280 px and stored as JPEG in Postgres (`meal_draft_images`), so one
+backup covers everything; discarding a draft deletes them. A copy of at most 1024 px
+is sent to the model, sized to fit R2P's 2 MiB request limit.
+
+**Two models.** Text goes to the default model; photos go to
+`FITNESS_INFERENCE_VISION_MODEL` (tried with Inkling-2-Mini on R2P: a nutrition label
+is read in about 10 s).
+
+**Stuck replies are cut off, long ones get room.** The vision model sometimes repeats
+one sentence until the token ceiling, and a ten-item meal legitimately needs
+thousands of tokens. So the first attempt is capped at 2,500 tokens and a cut-off
+reply is asked again with 8,000. Turning the model's reasoning off
+(`enable_thinking: false`, which R2P passes through) halves the time but converted
+"a cup of rice" less accurately in a trial, so reasoning stays on.
+
+**Synchronous.** The create call waits for the model (about 25 s for a five-item
+description on qwen3.8-27b, over two minutes for a ten-item one). A job queue is not worth it for one user; the draft row already
+separates "saved" from "read", so moving extraction to a worker later changes no API.
+
+**Personal food notes.** A `food_context` preference kind holds what the person
+usually buys and where they shop. Active `food_context`, `food_preference` and
+`dietary_restriction` notes are passed to the extraction model as data, with the rule
+that notes refine foods that are in the meal and never add foods. (Tried: with notes,
+"two fried eggs and a glass of milk" became jumbo eggs, Kerrygold butter, whole milk.)
+The more exact route is still the catalog: a food saved there replaces the estimate.
+
+**Looking back.** History was already kept per meal and per day; `GET
+/v1/nutrition/days/{date}` returns one day whole, including the photos each meal was
+read from. HEIC photos (what iPhones save) are accepted and stored as JPEG.
+
+## Scheduling
+
+**Plans are not records.** `scheduled_events` holds what the user intends to do and
+when. Status `completed` comes from a logged workout (linked automatically) or from
+the user; the agent may only move, skip or cancel. `missed` is derived (planned and
+its time has passed), never stored: nothing is written about a workout that did not
+happen.
+
+**Linking is automatic only when unambiguous.** Logging a session completes the
+workout planned for that calendar day: the one for the same program slot, else the
+same template, else the only one. Two equally good candidates: nothing is linked.
+Deleting the session reopens its plan.
+
+**Conflicts are interval arithmetic.** A plan may not overlap another planned event
+or a blocking event on the external calendar (409). The user can override with
+`allow_conflicts=true`; the agent's tool has no such option. All-day and "free"
+external events are shown but do not block. Free slots are the gaps between busy
+intervals inside a daily window, in the user's timezone, never in the past.
+
+**External calendar = an .ics feed, read-only.** `CalendarProvider` is one method
+(`events(start, end, tz)`); the adapter reads an iCalendar URL or file with recurrence
+expanded, cached five minutes. That covers Google, iCloud and Outlook without OAuth,
+and R2P's calendar can be another adapter later. The feed URL is a credential: errors
+never include it. If the feed cannot be read, scheduling still works and every
+response says the external calendar was not checked.
+
+**The other direction is a feed too.** `GET /v1/calendar.ics` publishes the schedule
+for a phone calendar to subscribe to, rather than pushing events into someone's
+calendar with write access. In dev mode it is unauthenticated like everything else;
+it needs a per-feed token before this is exposed beyond localhost.
+
+**No recurrence of our own.** A program is already a repeating sequence; events are
+individual occurrences, created one at a time (by the user or proposed by the agent).
+
+**The agent gives local times.** Models reliably produce wall-clock times and
+unreliably produce UTC offsets, so the agent's tools take a naive local time and the
+backend applies the user's timezone.
+
+## Meal planning
+
+**A plan is an intention.** `meal_plan_entries` never count as eaten. Logging an entry
+creates an ordinary meal (one item per ingredient, same provenance rules as any meal)
+and links it; logging twice returns the same meal; a logged entry can no longer be
+rewritten, because the meal is now the record.
+
+**Nothing nutritional is stored on a recipe or a plan.** A recipe's totals are computed
+from its ingredients on every read, and a plan's days from its recipes, so editing a
+catalog food or a recipe is reflected everywhere at once. Unknown stays unknown: totals
+list which nutrients are incomplete.
+
+**The model proposes; code decides.** Generation is one structured call
+(`report_meal_plan`): new recipes with per-ingredient weights and nutrients, and which
+recipe goes in which slot. Code then:
+- rejects ingredients that match an allergy or dietary restriction and sends them back
+  to be replaced (up to three attempts); if the model never fixes them the draft is kept
+  but carries blocker issues and cannot be activated without `acknowledge_conflicts`;
+- uses catalog numbers when an ingredient is named exactly like one catalog food;
+- flags implausible ingredient estimates with the same arithmetic checks as meal drafts;
+- scales portions (quarter servings) so each day lands on the calorie target;
+- saves the result as a `draft`. The agent can draft but only the user can activate,
+  and the agent cannot acknowledge an allergy conflict at all.
+
+Model-estimated ingredient numbers are marked `estimated`, shown as
+`estimated_kcal_share` on the recipe, and become `ai_estimated` meal items when eaten.
+Editing a recipe makes its numbers the user's.
+
+**The allergy check is a word list** (`meal_planning/constraints.py`), not a model:
+predictable, runs on every read of every recipe and plan, and does not depend on a
+model noticing. It knows the major allergen groups, a few diets (vegetarian, vegan,
+pescatarian, gluten-free) and always also matches the user's own words. It cannot see
+hidden ingredients or brand formulations, and "halal"/"kosher" are not checked. It is
+a backstop that the docs and the agent's rules describe as such.
+
+**Thinking is switched off for plan drafting.** With reasoning on, qwen3.8-27b spent
+its whole reply budget (three attempts, 8.5 minutes) deliberating and never wrote the
+plan. `complete(..., think=False)` sends `chat_template_kwargs.enable_thinking=false`;
+a 7-day plan then takes about a minute. Other calls keep the model's default.
+
+**Plans are capped at 14 days, generation at 7,** and a plan repeats at most 8 new
+recipes: realistic for cooking, and it keeps the reply short enough to be reliable.
+
+**Discarding a generated draft removes the recipes generated for it** unless the user
+edited them or another plan uses them. A recipe used by any plan is archived rather
+than deleted.
+
+**Shopping lists are in grams, by ingredient name.** No unit conversion, pantry
+tracking or aisle grouping yet; ingredients that differ in name ("diced tomato",
+"diced tomatoes") stay separate lines.
+
+## Recovery and coaching
+
+**Readiness is a status with reasons, not a score.** A 0-100 number would look precise
+and mean nothing. `ready | caution | rest_suggested | unknown` comes from counted
+signals (two strong, or one strong and two notable, suggest rest; one strong or two
+notable mean caution), each signal carries the numbers behind it, and `missing` lists
+the inputs that are not on record. With fewer than two kinds of input the answer is
+`unknown`.
+
+**Compared with the user's own normal.** Resting heart rate and HRV mean little in
+absolute terms, so they are compared with the mean of the user's previous 28 days, and
+only once there are 5 earlier readings. Sleep also has an absolute floor (under 6 h).
+The thresholds (+5/+8 bpm, HRV -15%/-25%, load ratio 1.3/1.5, 4/6 days in a row) are
+conventional rules of thumb I chose, not validated cut-offs; they are written out in
+`readiness()` in `recovery/service.py` and are easy to change.
+
+**Load is counted in working sets.** Every logged session has them; session RPE and
+duration are optional, so a load built on them would be unknown most of the time. The
+ratio (last 7 days over the weekly average of the 4 weeks before) is null until there
+are 4 weeks of history, and a spike is only flagged at 20 or more sets in the week.
+Today's own session is not counted in today's readiness.
+
+**Subjective ratings get a table; measurements stay observations.** A check-in's
+energy, soreness, stress, sleep quality and note are one row per day. Sleep duration,
+resting heart rate and HRV entered with it are stored as ordinary observations (so a
+wearable import later feeds the same readiness), keyed so that amending the check-in
+replaces them.
+
+**Low intake is flagged only for a fully logged day** (marked complete, or three or
+more meals). One logged meal is not evidence of under-eating.
+
+**A weekly review is facts, then rules, then optionally words.** `GET /coaching/week`
+computes facts with the same services as the rest of the API and derives findings by
+rule. `POST /coaching/reviews` stores that snapshot; if a model is available it writes
+a short narrative from the facts alone (no tools, thinking off, 900 tokens). Numbers in
+the narrative that appear nowhere in the facts are listed in `unverified_numbers`
+(counts up to 7 are let through). Without a model the review is stored with the facts
+and `narrative: null`. Weeks run Monday to Sunday in the user's timezone.
+
+**The agent** reads readiness, load and the week through tools, has today's readiness
+status in its context, and must quote signals rather than judge. Recording a check-in
+needs approval, like other measurements, and it may only fill what the user said.
+
+**The agent can withdraw its own proposal.** On the real model the agent sometimes
+proposed a workout with an effort rating the user never gave, noticed, proposed a
+corrected one, and asked the user to reject the first. `withdraw_proposal` lets it
+take back a pending proposal made in the same conversation (status `withdrawn`), so
+the user is left with one thing to approve. It cannot touch proposals from other
+conversations or anything already decided. `get_week_review` takes `this_week` or
+`last_week` rather than a date, because the model picked the wrong week on a Sunday.
+
+**Not built:** wearable imports, injury tracking beyond the existing
+`injury_or_limitation` preference, automatic deload or program changes, and scheduled
+reviews (that is the proactive-workflows milestone).
+
+## Proactive workflows
+
+**Proactive means notices, never actions.** The checks only read, and write rows to
+`notifications`. They do not log, schedule, move, re-plan, approve or propose anything,
+and they do not start agent runs. The one other thing a run stores is the weekly
+coaching review, which is a snapshot of computed facts. An unattended process that
+could change the record would undo the rule that the user approves every write.
+
+**Checks are code, not a model.** Each of the eight checks is a function of the user's
+records and the current time. The only model call is the optional narrative of the
+weekly review (made once per week, never retried by later runs), and the notice falls
+back to the rule-based findings when no model is available.
+
+**One notice per occasion.** Every notice has a `dedupe_key` (for example
+`morning:2026-12-14`, `reminder:<event>:<start time>`), unique per user and inserted
+with `ON CONFLICT DO NOTHING`, so the checks can run at any frequency, in several
+processes, or by hand, without repeating themselves. Dismissing a notice is a soft
+delete for the same reason: the key stays, so it is not announced again. A reminder's
+key includes the start time, so a moved workout is reminded about again.
+
+**Restraint is built into each check.** No briefing when nothing is on record, and
+none after late morning. Weigh-in nudges only for people who have ever weighed in, at
+most weekly. Logging nudges only with a calorie target, at most weekly, and they stop
+after two weeks of silence. A missed workout is noticed two hours after it ended. No
+weekly review for a week with no data, or after Wednesday. Everything can be switched
+off, wholly or by kind (`PUT /v1/proactive/settings`).
+
+**Scheduler in the API process.** A daemon thread runs the checks every
+`FITNESS_PROACTIVE_INTERVAL_SECONDS` (default 300), guarded by a Postgres advisory
+lock so several workers do not run at once. A separate worker service would be the
+proposal's shape, but there is one process and one host today; `python -m
+fitness.proactive` is the cron entry if the thread is switched off. Reminders are only
+as punctual as the interval, and nothing runs while the API is stopped (the weekly
+review allows for that with a three-day window).
+
+**Delivery is the inbox only.** There is no push, email or message channel: the app
+has no sign-in and R2P offers no notification route yet (asked for in the M25
+requirements as a later need). Notices appear in `GET /v1/notifications` and as
+`unread_notifications` on the dashboard. A delivery channel would be an adapter fed
+from the same table.
+
+**The agent does not see notices** in its context yet; adding them would change the
+prompt the evaluation was run against, and I left that for when there is a client to
+show them in.
+
+## Conventions
+
+- **Transactions:** services flush, callers commit. A REST route commits once at the
+  end; an approved agent action will do the same.
+- **Authorization:** `get_current_user_id` resolves the caller; every query filters on
+  `user_id`. Another user's record is a 404, not a 403.
+- **Identity:** `FITNESS_AUTH_MODE=dev` maps every request to one local user and must
+  only ever be served on loopback. R2P identity will be another `IdentityProvider`.
+- **Time:** all timestamps are timezone-aware and returned in UTC; naive input is rejected. `occurred_at` /
+  `observed_at` is when it happened, `created_at` is when it was logged.
+- **Idempotency:** `POST /v1/nutrition/meals` and `POST /v1/training/sessions` honour
+  `Idempotency-Key`; provider
+  imports and wearable-style observations dedupe on external ids.
+- **Errors:** `{"error": {"code", "message"}}`; an unavailable integration is a 503
+  `provider_unavailable` and never affects core features.
+- **IDs:** UUIDv7 (hence Python ≥ 3.14).
+- **Tests:** run against real PostgreSQL with the schema built by Alembic, and
+  `alembic check` fails the suite if models and migrations drift. No SQLite stand-in.
+
+## Local database
+
+There is no Docker on the development machine, so `scripts/dev-db.sh` installs
+PostgreSQL 17 from conda-forge into `.dev/pg` and runs it on `127.0.0.1:54329` with
+trust auth. It is disposable and git-ignored.

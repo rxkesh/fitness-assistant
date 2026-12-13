@@ -1,0 +1,74 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+
+from fitness.agent.router import actions_router
+from fitness.agent.router import router as agent_router
+from fitness.coaching.router import router as coaching_router
+from fitness.config import get_settings
+from fitness.dashboard.router import router as dashboard_router
+from fitness.errors import DomainError
+from fitness.goals.router import router as goals_router
+from fitness.identity.provider import get_identity_provider
+from fitness.infrastructure.database.session import get_sessionmaker
+from fitness.meal_planning.router import plans_router, recipes_router, shopping_router
+from fitness.nutrition.drafts_router import router as meal_drafts_router
+from fitness.nutrition.router import router as nutrition_router
+from fitness.observations.router import router as observations_router
+from fitness.proactive.router import router as proactive_router
+from fitness.proactive.scheduler import Scheduler
+from fitness.profiles.router import router as profiles_router
+from fitness.recovery.router import router as recovery_router
+from fitness.scheduling.router import router as scheduling_router
+from fitness.training.router import router as training_router
+
+
+def create_app() -> FastAPI:
+    get_identity_provider()  # fail at startup, not on first request, if auth is misconfigured
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        interval = get_settings().proactive_interval_seconds
+        scheduler = Scheduler(interval) if interval > 0 else None
+        if scheduler:
+            scheduler.start()
+        yield
+        if scheduler:
+            scheduler.stop()
+
+    app = FastAPI(title="Fitness API", version="0.1.0", lifespan=lifespan)
+
+    @app.exception_handler(DomainError)
+    def domain_error(request: Request, exc: DomainError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status, content={"error": {"code": exc.code, "message": exc.message}}
+        )
+
+    @app.get("/healthz", tags=["system"])
+    def healthz() -> dict:
+        with get_sessionmaker()() as db:
+            db.execute(text("SELECT 1"))
+        return {"status": "ok"}
+
+    for router in (
+        dashboard_router,
+        profiles_router,
+        observations_router,
+        goals_router,
+        nutrition_router,
+        meal_drafts_router,
+        recipes_router,
+        plans_router,
+        shopping_router,
+        training_router,
+        scheduling_router,
+        recovery_router,
+        coaching_router,
+        proactive_router,
+        agent_router,
+        actions_router,
+    ):
+        app.include_router(router)
+    return app

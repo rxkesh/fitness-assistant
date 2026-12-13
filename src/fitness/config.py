@@ -1,0 +1,46 @@
+from functools import lru_cache
+from typing import Literal
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="FITNESS_", env_file=".env", extra="ignore")
+
+    database_url: str = "postgresql+psycopg://fitness@127.0.0.1:54329/fitness"
+
+    # "dev": every request is the single seeded local user. Only safe on loopback.
+    # Further modes (e.g. trusted R2P identity assertions) plug in via IdentityProvider.
+    auth_mode: Literal["dev"] = "dev"
+
+    # Any OpenAI-compatible chat endpoint, e.g. http://localhost:8080/v1 for llama.cpp.
+    # The agent is unavailable (503) until both are set; everything else works without.
+    inference_base_url: str | None = None
+    inference_model: str | None = None
+    inference_api_key: str | None = None
+    # PEM file of a private root CA to trust instead of the public bundle (R2P's root).
+    inference_ca_file: str | None = None
+    agent_max_steps: int = 8
+    # Ceiling on one model reply (reasoning included). Stops a model that fails to stop.
+    inference_max_output_tokens: int = 8192
+    # A model that can see images, for meal photos. Unset: photo ingestion is unavailable.
+    inference_vision_model: str | None = None
+    agent_action_ttl_days: int = 7
+
+    # The user's other calendar: an .ics feed URL (may contain a secret token) or a file
+    # path. Used to avoid scheduling over existing commitments. Unset: not checked.
+    calendar_ics_url: str | None = None
+    calendar_cache_seconds: float = 300
+
+    # How often the API process runs the proactive checks (briefings, reminders,
+    # reviews). 0 switches the built-in scheduler off; run `python -m fitness.proactive`
+    # from cron instead, or not at all.
+    proactive_interval_seconds: float = 300
+
+    usda_api_key: str | None = None
+    usda_base_url: str = "https://api.nal.usda.gov/fdc/v1"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
