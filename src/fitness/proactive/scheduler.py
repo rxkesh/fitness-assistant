@@ -4,7 +4,7 @@ import logging
 import threading
 
 from fitness.infrastructure.database.session import get_sessionmaker
-from fitness.integrations.inference.registry import get_inference_provider
+from fitness.integrations.inference.registry import get_background_inference_provider
 from fitness.proactive import service
 
 log = logging.getLogger(__name__)
@@ -30,6 +30,6 @@ class Scheduler:
             wait = self._interval
             try:
                 with get_sessionmaker()() as db:
-                    service.run_all(db, get_inference_provider())
+                    service.run_all(db, get_background_inference_provider())
             except Exception:
                 log.exception("proactive run failed")
