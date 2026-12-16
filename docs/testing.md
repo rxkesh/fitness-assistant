@@ -149,6 +149,12 @@ uv run python scripts/meal.py --photo ~/Pictures/lunch.jpg "ate about half"
 - **R2P failure modes for real**: unload the model in R2P and send a message (expect a
   clear "model is not loaded" error, and the rest of the API still working); let the
   token expire or revoke it (expect "rejected the API token").
+- **On-demand loading** (`FITNESS_INFERENCE_LOAD_ON_DEMAND=true`): with the model
+  unloaded in R2P, log a meal from a description. Expect a longer wait, then a normal
+  draft, and the model shown as loaded on R2P's Models & GPU page. Then fill the GPU
+  with other models and try again: expect a clear "no room on the GPU" error and
+  nothing unloaded. Leave the app running overnight with the model unloaded: the
+  morning's notices should arrive without the model having been loaded.
 - **Long conversations**: 30+ turns in one session. History is trimmed to the last 60
   messages; see whether it loses the thread.
 - **Streaming endpoint** (`/runs/stream`) from a real client.

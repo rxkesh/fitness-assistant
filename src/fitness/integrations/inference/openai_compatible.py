@@ -24,12 +24,16 @@ class OpenAICompatibleProvider:
         client: httpx.Client | None = None,
         ca_file: str | None = None,
         max_output_tokens: int | None = None,
+        load_on_demand: bool = False,
     ):
         self._max_output_tokens = max_output_tokens
+        self._load_on_demand = load_on_demand
         self._url = base_url.rstrip("/") + "/chat/completions"
         self._model = model
         self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._client = client or httpx.Client(
+            # 600 s also covers an on-demand load (R2P waits for the model before
+            # answering), and matches what R2P's front allows.
             timeout=httpx.Timeout(600, connect=10),
             # A private CA (R2P's household root) instead of the public bundle.
             verify=ssl.create_default_context(cafile=ca_file) if ca_file else True,
@@ -59,6 +63,10 @@ class OpenAICompatibleProvider:
         headers = dict(self._headers)
         if conversation_id:
             headers["X-R2P-Context"] = conversation_id  # ignored by other servers
+        if self._load_on_demand:
+            # R2P (API 0.24.0+): load the model for this request if it is stopped. It
+            # never unloads another model to make room. Ignored by other servers.
+            headers["X-R2P-Load"] = "on-demand"
         r = self._post(body, headers)
         if r.status_code in _RETRYABLE:
             wait = _retry_after(r)
@@ -66,7 +74,9 @@ class OpenAICompatibleProvider:
                 time.sleep(wait)
                 r = self._post(body, headers)
         if r.status_code != 200:
-            raise ProviderUnavailableError(_describe_failure(r, body["model"]))
+            raise ProviderUnavailableError(
+                _describe_failure(r, body["model"], self._load_on_demand)
+            )
         try:
             data = r.json()
             message = data["choices"][0]["message"]
@@ -112,22 +122,48 @@ def _retry_after(r: httpx.Response) -> float | None:
         return None
 
 
-def _describe_failure(r: httpx.Response, model: str) -> str:
+def _describe_failure(r: httpx.Response, model: str, load_on_demand: bool = False) -> str:
     """Turn an OpenAI-shaped error body into one line a person can act on."""
     try:
         error = r.json()["error"]
         code, message = error.get("code"), error.get("message")
     except ValueError, KeyError, TypeError, AttributeError:
         return f"inference endpoint returned {r.status_code}: {r.text[:300]}"
-    if code == "model_not_loaded":
-        # R2P never loads a model for a request; that is the operator's explicit action.
-        return f"model '{model}' is not loaded on the inference server; load it there first"
-    if code == "model_without_vision":
-        return (
+    explained = {
+        "model_not_loaded": (
+            f"model '{model}' is not loaded on the inference server; load it there first"
+            + ("" if load_on_demand else ", or set FITNESS_INFERENCE_LOAD_ON_DEMAND=true")
+        ),
+        "model_without_vision": (
             f"model '{model}' cannot see images; set FITNESS_INFERENCE_VISION_MODEL to one that can"
+        ),
+        "authentication_required": (
+            "the inference server rejected the API token (expired or revoked)"
+        ),
+        # The on-demand codes (R2P API 0.24.0). The server's message is kept: it says
+        # how much memory or who holds it.
+        "model_capacity_unavailable": (
+            f"model '{model}' is not loaded and there is no room on the GPU to load it "
+            "without unloading someone else's model; free one on R2P's Models & GPU page "
+            f"or try again later ({message})"
+        ),
+        "insufficient_vram": f"model '{model}' is larger than the GPU ({message})",
+        "fit_unknown": (
+            f"model '{model}' is not loaded, and the server cannot tell whether it fits, "
+            "so it will not load it on demand; load it on R2P's Models & GPU page"
+        ),
+        "model_load_failed": (
+            f"model '{model}' failed to load on the inference server ({message})"
+        ),
+        "model_load_timeout": f"model '{model}' took too long to load; try again shortly",
+    }
+    if code == "permission_denied" and load_on_demand:
+        return (
+            f"model '{model}' is not loaded, and this backend's inference account may not "
+            f"load models ({message})"
         )
-    if code == "authentication_required":
-        return "the inference server rejected the API token (expired or revoked)"
+    if code in explained:
+        return explained[code]
     return f"inference endpoint returned {r.status_code} {code}: {message}"
 
 

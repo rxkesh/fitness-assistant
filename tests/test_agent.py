@@ -474,6 +474,70 @@ def test_openai_compatible_adapter_explains_gateway_errors_and_retries_when_told
         provider(lambda r: gateway_error(503, "model_not_ready")).complete(*ask)
 
 
+def test_load_on_demand_asks_r2p_to_load_a_stopped_model_only_when_switched_on():
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers.get("x-r2p-load"))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    ask = ([{"role": "user", "content": "hi"}], [])
+    for on in (True, False):
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        OpenAICompatibleProvider(
+            "http://llm.test/v1", "m", client=client, load_on_demand=on
+        ).complete(*ask)
+    assert seen == ["on-demand", None]
+
+
+def test_on_demand_refusals_are_explained():
+    def provider(status, code, on=True, **headers):
+        body = {"error": {"code": code, "message": "need 40 GiB, 12 free", "type": "t"}}
+        client = httpx.Client(
+            transport=httpx.MockTransport(
+                lambda r: httpx.Response(status, json=body, headers=headers)
+            )
+        )
+        return OpenAICompatibleProvider(
+            "http://llm.test/v1", "qwen", client=client, load_on_demand=on
+        )
+
+    ask = ([{"role": "user", "content": "hi"}], [])
+    cases = [
+        (503, "model_capacity_unavailable", "no room on the GPU.*need 40 GiB"),
+        (409, "insufficient_vram", "larger than the GPU"),
+        (409, "fit_unknown", "cannot tell whether it fits"),
+        (503, "model_load_failed", "failed to load"),
+        (504, "model_load_timeout", "took too long to load"),
+        (403, "permission_denied", "may not load models"),
+    ]
+    for status, code, expected in cases:
+        with pytest.raises(ProviderUnavailableError, match=expected):
+            provider(status, code).complete(*ask)
+    # A long Retry-After is not waited for: the person hears straight away.
+    with pytest.raises(ProviderUnavailableError, match="no room"):
+        provider(503, "model_capacity_unavailable", **{"retry-after": "60"}).complete(*ask)
+    # With loading switched off, "not loaded" points at the setting.
+    with pytest.raises(ProviderUnavailableError, match="FITNESS_INFERENCE_LOAD_ON_DEMAND"):
+        provider(409, "model_not_loaded", on=False).complete(*ask)
+
+
+def test_background_checks_never_load_a_model(monkeypatch):
+    from fitness.config import get_settings
+    from fitness.integrations.inference import registry
+
+    monkeypatch.setenv("FITNESS_INFERENCE_BASE_URL", "http://llm.test/v1")
+    monkeypatch.setenv("FITNESS_INFERENCE_MODEL", "qwen")
+    monkeypatch.setenv("FITNESS_INFERENCE_LOAD_ON_DEMAND", "true")
+    get_settings.cache_clear()
+    try:
+        assert registry.get_inference_provider()._load_on_demand is True
+        assert registry.get_background_inference_provider()._load_on_demand is False
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
+
+
 # --- guardrails enforced by the backend, whatever the model says --------------------
 
 

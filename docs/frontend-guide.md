@@ -167,6 +167,12 @@ a minute), agent runs (10 to 30 s, more when it drafts a plan), review narrative
 Use generous timeouts (10 minutes is what the bundled scripts use), show progress,
 keep the screen usable, and never auto-retry a model call.
 
+If the backend is set to load models on demand and the model is asleep, the first
+model call also waits for R2P to load it, which can add a minute or two. Nothing tells
+the client in advance; a progress message such as "Waking the assistant…" after about
+15 seconds covers it. When the GPU has no room, the call fails with an `error` that
+says so; show it as it is, and keep manual entry reachable.
+
 ## 4. Start here: the dashboard
 
 `GET /v1/dashboard` is the home screen in one call.
@@ -395,7 +401,9 @@ A run:
 
 - `status` is `running`, `completed` or `failed`. A failed run is still a 200 with
   `error` set (for example "model 'qwen3.8-27b' is not loaded on the inference
-  server; load it there first"). A 503 means no model is configured at all.
+  server; load it there first", or, with on-demand loading, that there is no room on
+  the GPU to load it). Show `error` as it is: it is written for the person. A 503
+  means no model is configured at all.
 - `reply` is Markdown. Render it as such, and treat it as untrusted text (no raw HTML).
 - `steps[]` are what the agent looked at or tried, for a collapsible "what it did"
   view. `steps[].result` is the tool's raw answer and varies by tool: display it,

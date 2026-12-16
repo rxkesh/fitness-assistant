@@ -403,6 +403,28 @@ from the same table.
 prompt the evaluation was run against, and I left that for when there is a client to
 show them in.
 
+
+## On-demand model loading
+
+**R2P loads a stopped model when a person's request needs it.** R2P API 0.24.0 added
+`X-R2P-Load: on-demand`; with `FITNESS_INFERENCE_LOAD_ON_DEMAND=true` the model client
+sends it, so a meal photo or a chat message no longer fails just because the model is
+asleep.
+
+- Off by default: it needs R2P 0.24.0+ and an account allowed to load models, and a
+  load takes GPU memory other people may want. Turning it on is a choice per install.
+- Only work a person is waiting on may load. The proactive checks use a client that
+  never sends the header: a scheduled job should not take GPU memory at 3 a.m. on
+  its own. They use the model if it is loaded and otherwise do without (the weekly
+  review is stored without its narrative).
+- R2P never unloads another model for an on-demand load. With no room the request
+  fails with `model_capacity_unavailable`; the backend waits for `Retry-After` only
+  when it is 15 s or less, otherwise the person is told straight away.
+- The backend does not call R2P's load route itself, and does not use `"model": "*"`
+  (any loaded model): answers are evaluated per model, so it stays on the configured
+  one.
+- Each error R2P can give for a load is turned into a sentence the person can act on.
+
 ## Network access before R2P identity
 
 **A shared access token for use on the local network.** The front end is being built

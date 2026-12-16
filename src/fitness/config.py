@@ -25,6 +25,11 @@ class Settings(BaseSettings):
     inference_max_output_tokens: int = 8192
     # A model that can see images, for meal photos. Unset: photo ingestion is unavailable.
     inference_vision_model: str | None = None
+    # R2P (API 0.24.0+): when a request a person made finds its model stopped, ask the
+    # server to load it (X-R2P-Load: on-demand) instead of failing. Needs an account
+    # that may load models. R2P never unloads another model for it. Background checks
+    # never load. Other servers ignore it.
+    inference_load_on_demand: bool = False
     agent_action_ttl_days: int = 7
 
     # The user's other calendar: an .ics feed URL (may contain a secret token) or a file
