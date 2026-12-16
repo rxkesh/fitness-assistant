@@ -75,3 +75,19 @@ def test_access_token_guards_the_api_when_set(monkeypatch):
     finally:
         monkeypatch.undo()
         get_settings.cache_clear()
+
+
+def test_network_server_refuses_unsafe_settings(tmp_path):
+    from types import SimpleNamespace
+
+    from fitness.serve import check
+
+    def settings(token="t" * 40, cert=None, key=None):
+        return SimpleNamespace(api_token=token, tls_cert_file=cert, tls_key_file=key)
+
+    assert check(settings()) == []
+    assert "FITNESS_API_TOKEN" in check(settings(token=None))[0]
+    assert "FITNESS_API_TOKEN" in check(settings(token="short"))[0]
+    assert "both" in check(settings(cert="cert.pem"))[0]
+    missing = check(settings(cert=str(tmp_path / "no.pem"), key=str(tmp_path / "no.key")))
+    assert "cannot be used" in missing[0]

@@ -72,9 +72,16 @@ Rules for the token:
   owner out of band. Keep it out of source control, logs, URLs and screenshots: an
   untracked env file for a web dev server, the Keychain or an untracked `.xcconfig`
   on iOS. Never ship it inside a distributed build.
-- Traffic is plain HTTP, so it is only for a trusted home network. Do not forward the
-  port to the internet. iOS needs an App Transport Security exception for the host
-  (`NSAllowsLocalNetworking`, or an exception for that address), in debug builds only.
+- The server speaks HTTPS when its owner has given it a certificate, otherwise plain
+  HTTP; ask which. Either way it is for the home network only: do not forward the
+  port to the internet.
+  - **HTTPS** (the goal): the certificate is expected to come from the household's
+    R2P root, which devices set up for R2P already trust, so no exception is needed.
+    Make the base URL's scheme configurable and use the host name the certificate
+    names. Do not disable certificate checks or pin a throwaway certificate.
+  - **Plain HTTP** (until then): the token and data cross the network unencrypted.
+    iOS needs an App Transport Security exception (`NSAllowsLocalNetworking`, or one
+    for that host), in debug builds only.
 - A browser app on another origin also needs that origin listed in the backend's
   `FITNESS_CORS_ORIGINS`, or use your dev server's proxy and add the header there
   (which also keeps the token out of the browser).
@@ -486,7 +493,7 @@ Plan around these; do not fake them in the client.
 |---|---|
 | Sign-in and multiple users | One user, one shared access token. See section 2 |
 | Push or any delivery of notices | Poll the inbox |
-| Access from outside the home network | Local network only, plain HTTP |
+| Access from outside the home network | Local network only |
 | Token-by-token streaming | Agent messages arrive whole |
 | Background jobs for model calls | Model calls are long synchronous requests; there is no job id to poll, except that a meal draft is saved first and can be re-extracted |
 | Pagination | Bound lists by date or `limit` |
