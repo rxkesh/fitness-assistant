@@ -439,8 +439,16 @@ to start without one. `make run` is unchanged (loopback, no token).
   runs no SSH server.
 - Clients already send a bearer token, which is the shape R2P identity will use, so
   the later switch changes where the token comes from, not the client's plumbing.
-- Limits, accepted for now: one token for everyone, plain HTTP (the token and data
-  are readable by anything that can observe the network), no rotation other than
+- HTTPS is built in (`FITNESS_TLS_CERT_FILE`, `FITNESS_TLS_KEY_FILE`); `make run-lan`
+  checks the pair before starting and warns on plain HTTP. The certificate should
+  come from the household's R2P root, which phones and laptops set up for R2P
+  already trust, rather than a separate root every device would have to install.
+  Issuing it is an operator step on the R2P side. The backend serves TLS itself
+  instead of sitting behind a proxy: one process to run, and it needs no proxy
+  until it moves behind R2P.
+- Limits, accepted for now: one token for everyone, plain HTTP until a certificate
+  is configured (the token and data are then readable by anything that can observe
+  the network), no rotation other than
   editing `.env` and restarting. `/docs` and `/openapi.json` stay open; the spec is
   public in the repository.
 - The `.ics` feed is covered by the token, so calendar apps cannot subscribe to it

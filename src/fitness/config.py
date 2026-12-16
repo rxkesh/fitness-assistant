@@ -47,6 +47,15 @@ class Settings(BaseSettings):
     # API is the user. A stopgap until R2P identity replaces it.
     api_token: str | None = None
 
+    # HTTPS for `python -m fitness.serve`: the server's certificate (full chain, PEM)
+    # and its private key. Both or neither. The certificate should name every address
+    # clients use, including 127.0.0.1 for the bundled scripts.
+    tls_cert_file: str | None = None
+    tls_key_file: str | None = None
+    # Root the bundled scripts trust for this API's certificate, when it is not in the
+    # system store (e.g. the household root). Unset: the system store.
+    tls_ca_file: str | None = None
+
     # Browser origins allowed to call the API, comma-separated, for a web front end
     # served from somewhere else (e.g. "http://localhost:5173"). Empty: same-origin only.
     cors_origins: str = ""
@@ -64,3 +73,14 @@ def client_headers() -> dict[str, str]:
     """Headers the bundled scripts send so they keep working when an API token is set."""
     token = get_settings().api_token
     return {"Authorization": f"Bearer {token}"} if token else {}
+
+
+def default_api_url() -> str:
+    """Where the bundled scripts find the API on this machine."""
+    scheme = "https" if get_settings().tls_cert_file else "http"
+    return f"{scheme}://127.0.0.1:8000"
+
+
+def client_verify() -> str | bool:
+    """What the bundled scripts trust for the API's certificate."""
+    return get_settings().tls_ca_file or True
