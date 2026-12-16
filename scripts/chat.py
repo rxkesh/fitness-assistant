@@ -1,6 +1,6 @@
 """Talk to the agent from a terminal, against a running API (`make run`).
 
-    uv run python scripts/chat.py [coach|nutrition|training] [--url http://127.0.0.1:8000]
+    uv run python scripts/chat.py [coach|nutrition|training] [--url URL]
 
 Each turn shows the tools the agent used, its reply, and any change it proposes; you
 approve or reject each proposal. Nothing is written without your yes.
@@ -11,15 +11,17 @@ import json
 
 import httpx
 
-from fitness.config import client_headers
+from fitness.config import client_headers, client_verify, default_api_url
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("workflow", nargs="?", default="coach")
-    parser.add_argument("--url", default="http://127.0.0.1:8000")
+    parser.add_argument("--url", default=default_api_url())
     args = parser.parse_args()
-    api = httpx.Client(base_url=args.url, timeout=660, headers=client_headers())
+    api = httpx.Client(
+        base_url=args.url, timeout=660, headers=client_headers(), verify=client_verify()
+    )
 
     session = api.post("/v1/agent/sessions", json={"workflow": args.workflow})
     session.raise_for_status()

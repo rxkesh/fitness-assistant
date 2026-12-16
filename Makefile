@@ -17,10 +17,9 @@ run: migrate
 	uv run uvicorn fitness.app:create_app --factory --host 127.0.0.1 --port 8000 --reload
 
 # Reachable from other devices on the network. Refuses to start without an access
-# token, because the API has no sign-in of its own.
+# token; serves HTTPS when FITNESS_TLS_CERT_FILE and FITNESS_TLS_KEY_FILE are set.
 run-lan: migrate
-	@grep -Eq '^FITNESS_API_TOKEN=.{32,}' .env || { echo "Set FITNESS_API_TOKEN in .env first (at least 32 characters)"; exit 1; }
-	uv run uvicorn fitness.app:create_app --factory --host 0.0.0.0 --port 8000
+	uv run python -m fitness.serve
 
 test: db
 	uv run pytest

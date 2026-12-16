@@ -9,6 +9,9 @@ os.environ["FITNESS_INFERENCE_MODEL"] = ""
 os.environ["FITNESS_INFERENCE_API_KEY"] = ""
 os.environ["FITNESS_CORS_ORIGINS"] = ""
 os.environ["FITNESS_API_TOKEN"] = ""
+os.environ["FITNESS_TLS_CERT_FILE"] = ""
+os.environ["FITNESS_TLS_KEY_FILE"] = ""
+os.environ["FITNESS_TLS_CA_FILE"] = ""
 os.environ["FITNESS_PROACTIVE_INTERVAL_SECONDS"] = "0"  # tests run the checks themselves
 
 import pytest

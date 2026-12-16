@@ -11,14 +11,14 @@ from pathlib import Path
 
 import httpx
 
-from fitness.config import client_headers
+from fitness.config import client_headers, client_verify, default_api_url
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("text", nargs="?")
     parser.add_argument("--photo", action="append", default=[], type=Path)
-    parser.add_argument("--url", default="http://127.0.0.1:8000")
+    parser.add_argument("--url", default=default_api_url())
     args = parser.parse_args()
     missing = [str(p) for p in args.photo if not p.expanduser().is_file()]
     if missing:
@@ -26,7 +26,9 @@ def main() -> None:
     if not args.text and not args.photo:
         raise SystemExit("give a description, --photo, or both")
     args.photo = [p.expanduser() for p in args.photo]
-    api = httpx.Client(base_url=args.url, timeout=660, headers=client_headers())
+    api = httpx.Client(
+        base_url=args.url, timeout=660, headers=client_headers(), verify=client_verify()
+    )
 
     files = [("images", (p.name, p.read_bytes(), "application/octet-stream")) for p in args.photo]
     data = {"text": args.text} if args.text else {}
