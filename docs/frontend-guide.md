@@ -89,10 +89,21 @@ Rules for the token:
   `<img src>` will not load them: fetch them and use a blob URL.
 - The interactive `/docs` page cannot send the token; use `curl` or your client.
 
-This token is a stopgap. Real identity is planned through the household's R2P engine
-(its M25 milestone): the client signs in to R2P with a device-code flow, obtains an
-app-bound token and sends it as `Authorization: Bearer <token>`; this backend
-validates it and maps it to a user. None of that is built on either side.
+This token is a stopgap. The plan ([r2p-apps-proposal.md](r2p-apps-proposal.md)) is
+for the backend to run behind the household's R2P engine as an app:
+
+- The base URL becomes `https://<r2p host>/apps/fitness`, the same at home and away
+  (over WireGuard).
+- The client signs in to R2P with its device-code flow for the `fitness` app, gets a
+  token bound to that app, and sends it as `Authorization: Bearer <token>`. The R2P
+  Gateway checks it and tells the backend who the person is; the backend never sees
+  the token.
+- Built so far: the backend side (`auth_mode = "r2p"`). Not built: the R2P side
+  (app tokens reaching `/apps/fitness`, streaming and large uploads through its
+  proxy). Until then, use the shared token above.
+- Links the API returns (meal photos) are paths from the server's root, and include
+  `/apps/fitness` behind R2P. Resolve them against the server's origin, not
+  against the base URL.
 
 - **Design for it now:** put the base URL and the bearer token behind one API client
   module, treat `401` as "signed out", and do not assume a single user in navigation

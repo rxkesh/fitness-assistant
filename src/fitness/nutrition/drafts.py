@@ -195,8 +195,9 @@ def photo_paths(
         .order_by(MealDraftImage.id)
     ).all()
     paths: dict[uuid.UUID, list[str]] = {}
+    root = get_settings().root_path
     for meal_id, draft_id, image_id in rows:
-        path = f"/v1/nutrition/meal-drafts/{draft_id}/images/{image_id}"
+        path = f"{root}/v1/nutrition/meal-drafts/{draft_id}/images/{image_id}"
         paths.setdefault(meal_id, []).append(path)
     return paths
 

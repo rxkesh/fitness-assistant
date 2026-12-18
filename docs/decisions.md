@@ -453,7 +453,38 @@ to start without one. `make run` is unchanged (loopback, no token).
   public in the repository.
 - The `.ics` feed is covered by the token, so calendar apps cannot subscribe to it
   in this mode.
-- To be removed when R2P identity lands.
+- To be removed when R2P identity lands. (R2P mode exists now, below; this stays
+  until the service actually runs behind R2P.)
+
+## R2P mode (phase 0 of the R2P apps proposal)
+
+**People are signed in by the R2P Gateway, and the API trusts it because of who can
+open its socket.** `docs/r2p-apps-proposal.md` puts the fitness service behind the
+Gateway as an app. `auth_mode = "r2p"` reads the person from `X-R2P-User-Id` (their
+R2P `principal.id`, which never changes) as subject `r2p:<id>`; nothing else in the
+request identifies anyone.
+
+- The header can only be trusted if nothing but the R2P edge can send it. So in this
+  mode `python -m fitness.serve` listens only on a unix socket (`--uds`), created
+  0660, and the app answers any request that arrives over TCP with 403. Uvicorn
+  makes a socket it creates itself 0666; the server binds its own and hands uvicorn
+  the descriptor, so there is no moment when others could connect.
+- Chosen over the backend checking R2P tokens itself (calling `GET /auth/me`): R2P's
+  rule is that apps never see a person's credentials, and this keeps a compromise
+  of this service from yielding R2P tokens. The cost is that the trust sits in the
+  deployment (socket permissions), which the proposal makes R2P's job to set up.
+- The shared access token, TLS and CORS are for the other modes: R2P mode refuses
+  to start with the token or TLS set, so nobody believes they protect anything.
+- `FITNESS_ROOT_PATH` (`/apps/fitness`) prefixes the photo links the API returns.
+  The Gateway strips the prefix before forwarding, so routes are unchanged.
+- Existing data moves with `python -m fitness.identity move dev:local-user r2p:<id>`.
+  It re-points the account rather than copying rows, so it is one update and can be
+  undone. It refuses a target that has recorded anything; an account that only has
+  the default profile and notification settings made on first opening gives way.
+- `tests/test_isolation.py` sweeps every route in the OpenAPI document with two
+  people, and a third with no data, so multi-user no longer rests on each area's
+  own privacy tests alone. It was checked against two planted leaks (a lookup
+  ignoring the owner, a list counting everyone's meals); both failed it.
 
 ## Conventions
 

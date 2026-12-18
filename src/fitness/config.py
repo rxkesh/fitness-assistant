@@ -1,6 +1,8 @@
+import re
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -10,8 +12,14 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://fitness@127.0.0.1:54329/fitness"
 
     # "dev": every request is the single seeded local user. Only safe on loopback.
-    # Further modes (e.g. trusted R2P identity assertions) plug in via IdentityProvider.
-    auth_mode: Literal["dev"] = "dev"
+    # "r2p": behind the R2P Gateway, which signs people in and names them in the
+    # X-R2P-User-Id header. Served only on a unix socket the R2P edge alone may open
+    # (`python -m fitness.serve --uds PATH`); a request over TCP is refused.
+    auth_mode: Literal["dev", "r2p"] = "dev"
+
+    # The path the API is served under, for the links it returns. Behind R2P:
+    # "/apps/fitness" (the Gateway strips it before forwarding). Empty: the root.
+    root_path: str = ""
 
     # Any OpenAI-compatible chat endpoint, e.g. http://localhost:8080/v1 for llama.cpp.
     # The agent is unavailable (503) until both are set; everything else works without.
@@ -62,6 +70,13 @@ class Settings(BaseSettings):
 
     usda_api_key: str | None = None
     usda_base_url: str = "https://api.nal.usda.gov/fdc/v1"
+
+    @field_validator("root_path")
+    @classmethod
+    def _root_path(cls, value: str) -> str:
+        if value and not re.fullmatch(r"(/[A-Za-z0-9._~-]+)+", value):
+            raise ValueError('a path such as "/apps/fitness": a leading slash, no trailing one')
+        return value
 
 
 @lru_cache

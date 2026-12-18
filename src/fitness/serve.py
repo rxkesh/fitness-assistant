@@ -1,13 +1,20 @@
-"""Run the API for other devices on the network: `python -m fitness.serve`.
+"""Run the API as a server: `python -m fitness.serve`.
 
-Listens on every interface (port 8000 unless --port). Refuses to start without an
-access token, because in dev auth mode whoever reaches the API is the user. Serves
-HTTPS when FITNESS_TLS_CERT_FILE and FITNESS_TLS_KEY_FILE are set, and warns when it
-falls back to plain HTTP.
+Two ways, chosen by FITNESS_AUTH_MODE:
+
+- dev: for other devices on the network. Listens on every interface (port 8000
+  unless --port) and refuses to start without an access token, because whoever
+  reaches the API is the user. Serves HTTPS when FITNESS_TLS_CERT_FILE and
+  FITNESS_TLS_KEY_FILE are set, and warns when it falls back to plain HTTP.
+- r2p: behind the R2P Gateway. Listens only on the unix socket given by --uds,
+  which only its owner and group may open; the R2P edge forwards people to it.
 """
 
 import argparse
+import os
+import socket
 import ssl
+import stat
 import sys
 
 import uvicorn
@@ -15,11 +22,17 @@ import uvicorn
 from fitness.config import get_settings
 
 MIN_TOKEN_CHARS = 32
+# The socket is created 0660: its owner and group (the R2P edge) may connect.
+SOCKET_UMASK = 0o117
 
 
-def check(settings) -> list[str]:
+def check(settings, uds: str | None = None) -> list[str]:
     """What stops the server from starting, as messages for the person running it."""
+    if settings.auth_mode == "r2p":
+        return _check_r2p(settings, uds)
     problems = []
+    if uds:
+        problems.append("--uds is for R2P mode (FITNESS_AUTH_MODE=r2p).")
     if not settings.api_token or len(settings.api_token) < MIN_TOKEN_CHARS:
         problems.append(f"Set FITNESS_API_TOKEN in .env (at least {MIN_TOKEN_CHARS} characters).")
     cert, key = settings.tls_cert_file, settings.tls_key_file
@@ -33,18 +46,84 @@ def check(settings) -> list[str]:
     return problems
 
 
+def _check_r2p(settings, uds: str | None) -> list[str]:
+    problems = []
+    if not uds:
+        problems.append(
+            "R2P mode listens only on a unix socket that the R2P edge may open: pass --uds PATH."
+        )
+    elif not os.path.isdir(os.path.dirname(os.path.abspath(uds))):
+        problems.append(f"The socket's folder does not exist: {os.path.dirname(uds) or '.'}")
+    elif os.path.exists(uds):
+        if not stat.S_ISSOCK(os.stat(uds).st_mode):
+            problems.append(f"Something that is not a socket is already at {uds}.")
+        elif _answers(uds):
+            problems.append(f"Another server is already listening on {uds}.")
+    # Both would silently do nothing behind the Gateway, which signs people in and
+    # serves HTTPS itself; say so rather than let someone believe they protect anything.
+    if settings.api_token:
+        problems.append("Unset FITNESS_API_TOKEN: in R2P mode the Gateway signs people in.")
+    if settings.tls_cert_file or settings.tls_key_file:
+        problems.append("Unset FITNESS_TLS_CERT_FILE and FITNESS_TLS_KEY_FILE: R2P serves HTTPS.")
+    return problems
+
+
+def _answers(path: str) -> bool:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        try:
+            s.connect(path)
+        except OSError:
+            return False
+    return True
+
+
+def bind_socket(path: str) -> socket.socket:
+    """The unix socket, readable and writable by its owner and group only (0660).
+
+    The identity header is trusted because of who may open this socket, so its mode
+    is set here, at creation, with no moment when anyone else could connect.
+    """
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    previous = os.umask(SOCKET_UMASK)
+    try:
+        listener.bind(path)
+    finally:
+        os.umask(previous)
+    os.chmod(path, 0o660)
+    return listener
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--uds", help="unix socket path (R2P mode only)")
     args = parser.parse_args()
 
     settings = get_settings()
-    problems = check(settings)
+    problems = check(settings, args.uds)
     if problems:
         for p in problems:
             print(p, file=sys.stderr)
         sys.exit(1)
+
+    if settings.auth_mode == "r2p":
+        # A socket left by a server that stopped uncleanly (check() made sure nothing
+        # answers on it) would block the bind.
+        if os.path.exists(args.uds):
+            os.unlink(args.uds)
+        listener = bind_socket(args.uds)
+        try:
+            # Handed over as a descriptor: given a path, uvicorn would make it 0666.
+            uvicorn.run(
+                "fitness.app:create_app", factory=True, fd=listener.fileno(), proxy_headers=False
+            )
+        finally:
+            listener.close()
+            if os.path.exists(args.uds):
+                os.unlink(args.uds)
+        return
+
     if not settings.tls_cert_file:
         print(
             "Warning: plain HTTP. The access token and your data cross the network "

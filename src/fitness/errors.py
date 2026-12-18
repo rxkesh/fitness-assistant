@@ -10,6 +10,11 @@ class DomainError(Exception):
         self.message = message
 
 
+class UnauthorizedError(DomainError):
+    status = 401
+    code = "unauthorized"
+
+
 class NotFoundError(DomainError):
     status = 404
     code = "not_found"

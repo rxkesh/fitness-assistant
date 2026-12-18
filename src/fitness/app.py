@@ -40,9 +40,32 @@ def create_app() -> FastAPI:
         if scheduler:
             scheduler.stop()
 
-    app = FastAPI(title="Fitness API", version="0.1.0", lifespan=lifespan)
+    settings = get_settings()
+    app = FastAPI(
+        title="Fitness API", version="0.1.0", lifespan=lifespan, root_path=settings.root_path
+    )
 
-    token = get_settings().api_token
+    if settings.auth_mode == "r2p":
+
+        @app.middleware("http")
+        async def unix_socket_only(request: Request, call_next):
+            # The identity header is trusted because only the R2P edge can open the
+            # unix socket. Uvicorn reports no client address for a unix socket; any
+            # TCP peer could set the header itself, so it gets nothing.
+            if request.scope.get("client") is not None:
+                return JSONResponse(
+                    status_code=403,
+                    content={
+                        "error": {
+                            "code": "forbidden",
+                            "message": "in R2P mode this API answers only on its unix socket",
+                        }
+                    },
+                )
+            return await call_next(request)
+
+    # In R2P mode the Gateway signs people in and never forwards Authorization.
+    token = settings.api_token if settings.auth_mode == "dev" else None
     if token:
         expected = f"Bearer {token}".encode()
 
@@ -65,7 +88,7 @@ def create_app() -> FastAPI:
                     )
             return await call_next(request)
 
-    origins = [o.strip() for o in get_settings().cors_origins.split(",") if o.strip()]
+    origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
     if origins:
         # Named origins only, never "*": the API has no sign-in, so the list of pages
         # allowed to call it is the only thing between a random website and the data.
