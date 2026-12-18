@@ -187,6 +187,16 @@ every `/v1` request must then send as `Authorization: Bearer <token>`. It serves
 when `FITNESS_TLS_CERT_FILE` and `FITNESS_TLS_KEY_FILE` are set (see `.env.example`),
 and warns when it falls back to plain HTTP.
 
+`make run-r2p` runs it as it will run behind R2P (see
+[docs/r2p-apps-proposal.md](docs/r2p-apps-proposal.md)): people are signed in by the
+R2P Gateway, which names them in `X-R2P-User-Id`, and the API listens only on the
+unix socket `.dev/fitness.sock` (mode 0660) for the R2P edge to forward to. Try it
+with `curl --unix-socket .dev/fitness.sock -H "X-R2P-User-Id: <uuid>" http://x/v1/profile`.
+To keep what you recorded in dev mode, move it to your R2P id (from R2P's
+`GET /auth/me`) before or after you first sign in:
+`uv run python -m fitness.identity move dev:local-user r2p:<your id> --dry-run`, then
+again without `--dry-run`.
+
 `compose.yaml` and `Dockerfile` describe the single-host deployment (API + Postgres).
 
 ## Layout

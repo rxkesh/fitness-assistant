@@ -14,6 +14,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from fitness.config import get_settings
+from fitness.errors import UnauthorizedError
 from fitness.identity.models import User
 from fitness.infrastructure.database.session import get_session
 
@@ -35,10 +36,33 @@ class DevIdentityProvider:
         return Identity(provider="dev", subject="local-user")
 
 
+R2P_USER_ID_HEADER = "x-r2p-user-id"
+
+
+class R2PIdentityProvider:
+    """Behind the R2P Gateway (docs/r2p-apps-proposal.md §3.2).
+
+    The Gateway checks the person's session or app token, strips anything the client
+    sent under these names, and sets X-R2P-User-Id to their R2P id, which never
+    changes. This trusts the header only because the API then listens on a unix socket
+    that only the R2P edge may open; the app refuses requests over TCP in this mode.
+    """
+
+    def resolve(self, request: Request) -> Identity:
+        sent = request.headers.get(R2P_USER_ID_HEADER, "")
+        try:
+            subject = uuid.UUID(sent)
+        except ValueError:
+            raise UnauthorizedError("not signed in through R2P") from None
+        return Identity(provider="r2p", subject=str(subject))
+
+
 def get_identity_provider() -> IdentityProvider:
     mode = get_settings().auth_mode
     if mode == "dev":
         return DevIdentityProvider()
+    if mode == "r2p":
+        return R2PIdentityProvider()
     raise RuntimeError(f"unsupported auth mode: {mode}")
 
 

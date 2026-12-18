@@ -83,7 +83,9 @@ def test_network_server_refuses_unsafe_settings(tmp_path):
     from fitness.serve import check
 
     def settings(token="t" * 40, cert=None, key=None):
-        return SimpleNamespace(api_token=token, tls_cert_file=cert, tls_key_file=key)
+        return SimpleNamespace(
+            auth_mode="dev", api_token=token, tls_cert_file=cert, tls_key_file=key
+        )
 
     assert check(settings()) == []
     assert "FITNESS_API_TOKEN" in check(settings(token=None))[0]

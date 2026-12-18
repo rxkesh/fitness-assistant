@@ -1,4 +1,4 @@
-.PHONY: setup db db-stop migrate run run-lan test lint openapi eval
+.PHONY: setup db db-stop migrate run run-lan run-r2p test lint openapi eval
 
 setup:
 	uv sync
@@ -20,6 +20,12 @@ run: migrate
 # token; serves HTTPS when FITNESS_TLS_CERT_FILE and FITNESS_TLS_KEY_FILE are set.
 run-lan: migrate
 	uv run python -m fitness.serve
+
+# Behind R2P (docs/r2p-apps-proposal.md): R2P sign-in, served only on a unix socket for
+# the R2P edge to forward to. The shared token is for the other modes, so it is blanked.
+run-r2p: migrate
+	FITNESS_AUTH_MODE=r2p FITNESS_ROOT_PATH=/apps/fitness FITNESS_API_TOKEN= \
+		uv run python -m fitness.serve --uds .dev/fitness.sock
 
 test: db
 	uv run pytest
