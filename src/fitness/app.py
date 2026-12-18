@@ -46,6 +46,10 @@ def create_app() -> FastAPI:
     )
 
     if settings.auth_mode == "r2p":
+        from fitness import serve
+
+        if problem := serve.socket_problem():
+            raise RuntimeError(problem)
 
         @app.middleware("http")
         async def unix_socket_only(request: Request, call_next):

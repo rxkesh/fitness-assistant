@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 from pydantic import ValidationError
+from sqlalchemy import select
 
 from fitness.app import create_app
 from fitness.config import Settings, get_settings
@@ -31,7 +32,19 @@ ITEM = {"name": "Grilled salmon", "quantity_g": 180, "kcal": 370, "protein_g": 3
 
 
 @pytest.fixture
-def r2p(app, monkeypatch):
+def served(tmp_path, monkeypatch):
+    """What `python -m fitness.serve --uds` sets up before the app starts."""
+    from fitness import serve
+
+    path = str(tmp_path / "fitness.sock")
+    listener = serve.bind_socket(path)
+    monkeypatch.setattr(serve, "listening", path)
+    yield path
+    listener.close()
+
+
+@pytest.fixture
+def r2p(app, served, monkeypatch):
     """The API in R2P mode, and a client for a person as the Gateway would name them.
     `client=None` is how a request over the unix socket looks: no peer address."""
     monkeypatch.setenv("FITNESS_AUTH_MODE", "r2p")
@@ -206,3 +219,117 @@ def test_the_socket_is_for_its_owner_and_group_only(tmp_path):
         assert stat.S_IMODE(path.stat().st_mode) == 0o660
     finally:
         listener.close()
+
+
+def test_r2p_mode_starts_only_on_a_closed_socket(app, tmp_path, monkeypatch):
+    """Started any other way, e.g. `uvicorn --uds`, which makes the socket 0666, any
+    process on the host could name any person. The app refuses to start instead."""
+    import os
+
+    from fitness import serve
+
+    monkeypatch.setenv("FITNESS_AUTH_MODE", "r2p")
+    get_settings.cache_clear()
+    try:
+        monkeypatch.setattr(serve, "listening", None)
+        with pytest.raises(RuntimeError, match="python -m fitness.serve"):
+            create_app()
+
+        path = str(tmp_path / "open.sock")
+        listener = serve.bind_socket(path)
+        os.chmod(path, 0o666)
+        monkeypatch.setattr(serve, "listening", path)
+        with pytest.raises(RuntimeError, match="open to every user"):
+            create_app()
+        listener.close()
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
+
+
+def test_a_record_saved_during_a_move_is_never_deleted(client):
+    """The target is checked for data, then its empty account deleted. A goal saved
+    in between must stop the move, not vanish with that account."""
+    import threading
+    import time
+
+    from fitness.goals.models import Goal
+    from fitness.identity.models import User
+
+    client.post("/v1/goals", json={"category": "strength", "title": "Alice's"})
+    target = Identity("r2p", ANN)
+    with get_sessionmaker()() as db:
+        ann = User(id=uuid.uuid7(), identity_provider="r2p", subject=ANN)
+        db.add(ann)
+        db.commit()
+        ann_id = ann.id
+
+    saving = get_sessionmaker()()  # Ann saving a goal, not yet committed
+    saving.add(Goal(user_id=ann_id, category="strength", title="Saved mid-move"))
+    saving.flush()
+
+    outcome = {}
+
+    def run_move():
+        with get_sessionmaker()() as db:
+            try:
+                outcome["moved"] = move(db, parse_identity("test:alice"), target, dry_run=False)
+            except MoveError as e:
+                outcome["refused"] = str(e)
+
+    mover = threading.Thread(target=run_move)
+    mover.start()
+    time.sleep(0.5)  # the move is now waiting on Ann's account
+    saving.commit()
+    saving.close()
+    mover.join(timeout=10)
+
+    assert "already has data" in outcome.get("refused", ""), outcome
+    with get_sessionmaker()() as db:
+        titles = db.scalars(select(Goal.title).where(Goal.user_id == ann_id)).all()
+    assert titles == ["Saved mid-move"]
+
+
+@pytest.mark.parametrize("stop", ["SIGTERM", "SIGINT"])
+def test_stopping_the_server_removes_its_socket(tmp_path, stop):
+    """systemd stops a service with SIGTERM, after which uvicorn raises the signal
+    again. The server must still exit cleanly and leave no socket behind."""
+    import os
+    import signal
+    import subprocess
+    import sys
+    import time
+
+    path = tmp_path / "fitness.sock"
+    env = {
+        **os.environ,
+        "FITNESS_AUTH_MODE": "r2p",
+        "FITNESS_API_TOKEN": "",
+        "FITNESS_TLS_CERT_FILE": "",
+        "FITNESS_TLS_KEY_FILE": "",
+        "FITNESS_PROACTIVE_INTERVAL_SECONDS": "0",
+    }
+    server = subprocess.Popen(
+        [sys.executable, "-m", "fitness.serve", "--uds", str(path)],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        deadline = time.monotonic() + 15
+        while not path.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert path.exists(), server.stderr.read1().decode() if server.poll() else "no socket"
+        with socket.socket(socket.AF_UNIX) as probe:  # answering, not just bound
+            for _ in range(50):
+                try:
+                    probe.connect(str(path))
+                    break
+                except OSError:
+                    time.sleep(0.1)
+        server.send_signal(getattr(signal, stop))
+        assert server.wait(timeout=15) == 0
+        assert not path.exists()
+    finally:
+        if server.poll() is None:
+            server.kill()
