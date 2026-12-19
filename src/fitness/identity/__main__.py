@@ -18,6 +18,7 @@ import sys
 import uuid
 
 from sqlalchemy import Table, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import fitness.models  # noqa: F401  (every table, so none is missed when counting)
@@ -68,8 +69,17 @@ def owned_rows(db: Session, user_id: uuid.UUID) -> dict[str, int]:
 
 
 def _find(db: Session, who: Identity) -> User | None:
+    """The account, locked until the move commits or rolls back.
+
+    Saving anything for an account first takes a share lock on its row (the foreign
+    key), so while this lock is held nobody can add to either account. Without it, a
+    record saved between the check that the target is empty and the delete of the
+    target's account would be deleted with it.
+    """
     return db.scalar(
-        select(User).where(User.identity_provider == who.provider, User.subject == who.subject)
+        select(User)
+        .where(User.identity_provider == who.provider, User.subject == who.subject)
+        .with_for_update()
     )
 
 
@@ -97,7 +107,15 @@ def move(db: Session, source: Identity, target: Identity, *, dry_run: bool) -> d
         db.delete(existing)
         db.flush()
     user.identity_provider, user.subject = target.provider, target.subject
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # The target signed in for the first time during the move.
+        db.rollback()
+        raise MoveError(
+            f"{target.provider}:{target.subject} signed in during the move; nothing was "
+            "moved. Run it again."
+        ) from None
     return moved
 
 

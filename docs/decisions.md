@@ -469,6 +469,13 @@ request identifies anyone.
   0660, and the app answers any request that arrives over TCP with 403. Uvicorn
   makes a socket it creates itself 0666; the server binds its own and hands uvicorn
   the descriptor, so there is no moment when others could connect.
+- The app refuses to start in R2P mode unless `fitness.serve` has bound its socket
+  and the socket is closed to other users. Without that, `uvicorn --uds` would start
+  it on a 0666 socket that any process on the host could use to name any person,
+  and the TCP check would not notice (a unix socket has no peer address either way).
+- On SIGTERM (how systemd stops a service) the server exits 0 and removes its
+  socket. Uvicorn raises the signal again after shutting down, which would
+  otherwise end the process before the cleanup.
 - Chosen over the backend checking R2P tokens itself (calling `GET /auth/me`): R2P's
   rule is that apps never see a person's credentials, and this keeps a compromise
   of this service from yielding R2P tokens. The cost is that the trust sits in the
@@ -481,6 +488,10 @@ request identifies anyone.
   It re-points the account rather than copying rows, so it is one update and can be
   undone. It refuses a target that has recorded anything; an account that only has
   the default profile and notification settings made on first opening gives way.
+  Both accounts are locked (`SELECT ... FOR UPDATE`) for the whole move: saving
+  anything first takes a share lock on the account's row, so nothing can be saved
+  between the check that the target is empty and the delete of its account, which
+  would otherwise delete that record too.
 - `tests/test_isolation.py` sweeps every route in the OpenAPI document with two
   people, and a third with no data, so multi-user no longer rests on each area's
   own privacy tests alone. It was checked against two planted leaks (a lookup

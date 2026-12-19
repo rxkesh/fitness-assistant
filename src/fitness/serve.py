@@ -12,6 +12,7 @@ Two ways, chosen by FITNESS_AUTH_MODE:
 
 import argparse
 import os
+import signal
 import socket
 import ssl
 import stat
@@ -24,6 +25,25 @@ from fitness.config import get_settings
 MIN_TOKEN_CHARS = 32
 # The socket is created 0660: its owner and group (the R2P edge) may connect.
 SOCKET_UMASK = 0o117
+# The socket this process serves R2P mode on, once bound. The app checks it at start,
+# so R2P mode cannot be run some other way (e.g. `uvicorn --uds`, which makes 0666).
+listening: str | None = None
+
+
+def socket_problem() -> str | None:
+    """Why the app must not start in R2P mode, or None when it is safe to."""
+    if listening is None:
+        return (
+            "R2P mode trusts the identity header only on a socket that the R2P edge "
+            "alone may open: start it with `python -m fitness.serve --uds PATH`."
+        )
+    try:
+        mode = os.stat(listening).st_mode
+    except OSError as e:
+        return f"The socket {listening} cannot be checked: {e}"
+    if not stat.S_ISSOCK(mode) or mode & 0o007:
+        return f"The socket {listening} is open to every user on this machine."
+    return None
 
 
 def check(settings, uds: str | None = None) -> list[str]:
@@ -113,6 +133,14 @@ def main() -> None:
         if os.path.exists(args.uds):
             os.unlink(args.uds)
         listener = bind_socket(args.uds)
+        # Recorded on the imported module: run with `python -m`, this file is
+        # `__main__`, a separate copy from the `fitness.serve` the app reads.
+        import fitness.serve
+
+        fitness.serve.listening = args.uds
+        # Uvicorn stops on SIGTERM, then raises it again, which would end the process
+        # before the `finally` below removes the socket. Exit normally instead.
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
         try:
             # Handed over as a descriptor: given a path, uvicorn would make it 0666.
             uvicorn.run(
