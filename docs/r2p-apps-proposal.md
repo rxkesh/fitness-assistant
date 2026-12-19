@@ -1,7 +1,8 @@
 # Proposal: one foundation for apps and services on R2P
 
 **Status:** Proposal, 2026-12-18. Phase 0 (§4 items 1–4, the fitness side) is built
-on the `feature/r2p-service-foundation` branch; nothing on the R2P side is. The R2P parts are for
+and merged; nothing on the R2P side is. The R2P side's first step, "phase 1 lite"
+(r2p-engine plan AF.3b), is specified in [r2p-phase1-lite-handoff.md](r2p-phase1-lite-handoff.md). The R2P parts are for
 the r2p-engine repository to accept, change or turn down; this repository only
 proposes them. The fitness platform is the first service it would carry.
 
