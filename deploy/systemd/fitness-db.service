@@ -1,0 +1,19 @@
+# The fitness backend's PostgreSQL, as a systemd user service (see docs/operations.md).
+# Rendered by scripts/service.sh: @REPO@ is this checkout.
+[Unit]
+Description=Fitness backend database (PostgreSQL, loopback only)
+
+[Service]
+Type=simple
+WorkingDirectory=@REPO@
+# The same settings as scripts/dev-db.sh, in the foreground so systemd owns it.
+ExecStart=@REPO@/.dev/pg/bin/postgres -D @REPO@/.dev/pgdata -p 54329 \
+    -c listen_addresses=127.0.0.1 -c unix_socket_directories=
+# SIGINT is PostgreSQL's fast shutdown: roll back open transactions, then stop.
+KillSignal=SIGINT
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

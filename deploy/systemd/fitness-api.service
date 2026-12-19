@@ -1,0 +1,25 @@
+# The fitness backend's API, as a systemd user service (see docs/operations.md).
+# Rendered by scripts/service.sh: @REPO@ is this checkout, @UV@ the uv binary.
+#
+# Runs `python -m fitness.serve`, as `make run-lan` does, with settings from .env.
+# It never migrates: after an update that adds a migration it refuses to start until
+# the schema is migrated by hand (stop it, back up, `make migrate`, start it).
+[Unit]
+Description=Fitness backend API
+Requires=fitness-db.service
+After=fitness-db.service network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@REPO@
+# Wait for the database to accept connections (it starts in the same moment).
+ExecStartPre=/bin/sh -c 'for i in $(seq 60); do @REPO@/.dev/pg/bin/pg_isready -q -h 127.0.0.1 -p 54329 && exit 0; sleep 1; done; exit 1'
+# --no-sync: never install or update packages at boot.
+ExecStart=@UV@ run --no-sync python -m fitness.serve
+Restart=on-failure
+RestartSec=5
+# 3: it refused to start (settings or schema); retrying would not help. See `status`.
+RestartPreventExitStatus=3
+
+[Install]
+WantedBy=default.target
