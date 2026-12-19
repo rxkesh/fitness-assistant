@@ -17,12 +17,16 @@ import socket
 import ssl
 import stat
 import sys
+from pathlib import Path
 
 import uvicorn
 
 from fitness.config import get_settings
 
 MIN_TOKEN_CHARS = 32
+# Exit status when the server refuses to start because of its settings or schema: a
+# person has to fix something, so the systemd unit does not retry (RestartPreventExitStatus).
+REFUSED = 3
 # The socket is created 0660: its owner and group (the R2P edge) may connect.
 SOCKET_UMASK = 0o117
 # The socket this process serves R2P mode on, once bound. The app checks it at start,
@@ -97,6 +101,40 @@ def _answers(path: str) -> bool:
     return True
 
 
+ALEMBIC_INI = Path(__file__).resolve().parents[2] / "alembic.ini"
+
+
+def schema_problem() -> str | None:
+    """Why the database is not ready for this code, or None.
+
+    The server never migrates on its own: a migration is an explicit step, taken with
+    the server stopped and a backup made. So a start against an older schema stops
+    here, with what to do, instead of failing on the first request that needs it.
+    """
+    from alembic.config import Config
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+    from sqlalchemy import create_engine
+    from sqlalchemy.exc import SQLAlchemyError
+
+    head = ScriptDirectory.from_config(Config(str(ALEMBIC_INI))).get_current_head()
+    # Its own engine, not the app's cached one, so closing it here closes only this.
+    engine = create_engine(get_settings().database_url)
+    try:
+        with engine.connect() as conn:
+            current = MigrationContext.configure(conn).get_current_revision()
+    except SQLAlchemyError as e:
+        return f"The database cannot be reached: {e.__class__.__name__}: {str(e).splitlines()[0]}"
+    finally:
+        engine.dispose()
+    if current != head:
+        return (
+            f"The database schema is at {current or 'nothing'}, but this code needs {head}. "
+            "Stop the server, back up the database, then run `make migrate`."
+        )
+    return None
+
+
 def bind_socket(path: str) -> socket.socket:
     """The unix socket, readable and writable by its owner and group only (0660).
 
@@ -122,10 +160,12 @@ def main() -> None:
 
     settings = get_settings()
     problems = check(settings, args.uds)
+    if not problems and (schema := schema_problem()):
+        problems.append(schema)
     if problems:
         for p in problems:
             print(p, file=sys.stderr)
-        sys.exit(1)
+        sys.exit(REFUSED)
 
     if settings.auth_mode == "r2p":
         # A socket left by a server that stopped uncleanly (check() made sure nothing

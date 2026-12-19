@@ -93,3 +93,29 @@ def test_network_server_refuses_unsafe_settings(tmp_path):
     assert "both" in check(settings(cert="cert.pem"))[0]
     missing = check(settings(cert=str(tmp_path / "no.pem"), key=str(tmp_path / "no.key")))
     assert "cannot be used" in missing[0]
+
+
+def test_the_server_never_starts_on_an_unmigrated_database(app, monkeypatch):
+    """Migrations are an explicit step (stop, back up, migrate). A server started on an
+    older schema refuses, saying what to do, instead of failing request by request."""
+    from alembic.script import ScriptDirectory
+
+    from fitness import serve
+
+    assert serve.schema_problem() is None  # the tests' schema is built by the migrations
+    monkeypatch.setattr(ScriptDirectory, "get_current_head", lambda self: "f00dcafe")
+    problem = serve.schema_problem()
+    assert "f00dcafe" in problem and "make migrate" in problem
+
+
+def test_the_server_says_when_the_database_is_down(monkeypatch):
+    from fitness import serve
+    from fitness.config import get_settings
+
+    monkeypatch.setenv("FITNESS_DATABASE_URL", "postgresql+psycopg://x@127.0.0.1:1/none")
+    get_settings.cache_clear()
+    try:
+        assert "cannot be reached" in serve.schema_problem()
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()

@@ -187,6 +187,10 @@ every `/v1` request must then send as `Authorization: Bearer <token>`. It serves
 when `FITNESS_TLS_CERT_FILE` and `FITNESS_TLS_KEY_FILE` are set (see `.env.example`),
 and warns when it falls back to plain HTTP.
 
+To keep it running across reboots, install it as systemd user services:
+`scripts/service.sh install` ([docs/operations.md](docs/operations.md)). The server
+never migrates on its own; it refuses to start until `make migrate` has been run.
+
 `make run-r2p` runs it as it will run behind R2P (see
 [docs/r2p-apps-proposal.md](docs/r2p-apps-proposal.md)): people are signed in by the
 R2P Gateway, which names them in `X-R2P-User-Id`, and the API listens only on the

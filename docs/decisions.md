@@ -497,6 +497,27 @@ request identifies anyone.
   own privacy tests alone. It was checked against two planted leaks (a lookup
   ignoring the owner, a list counting everyone's meals); both failed it.
 
+## Running at boot
+
+**Two systemd user services, not system services.** `fitness-db` runs the
+project-local PostgreSQL in the foreground. `fitness-api` runs `python -m fitness.serve`.
+Templates are in `deploy/systemd/`, installed by `scripts/service.sh`; see
+`docs/operations.md`.
+
+- User services need no root, and lingering was already on for the account, so they
+  start at boot. A system service would need `sudo` to install and change, and would
+  run as another user that cannot read this checkout.
+- **No migrations at start**, as the shared R2P app approach requires (migrate by an
+  explicit command, with the service stopped and a backup taken). The server checks
+  the schema against the latest migration and refuses to start when they differ.
+- **A refusal exits with status 3**, and the unit has `RestartPreventExitStatus=3`.
+  Bad settings or an unmigrated schema stop the service once, with the reason in the
+  log, instead of restarting every five seconds forever. A crash is still restarted.
+- `uv run --no-sync`, so a boot never installs or upgrades packages.
+- Kept as they were, for now: trust authentication on the loopback database, and
+  secrets in `.env`. Both change with the move behind R2P (shared PostgreSQL with
+  peer authentication, systemd credentials).
+
 ## Conventions
 
 - **Transactions:** services flush, callers commit. A REST route commits once at the
