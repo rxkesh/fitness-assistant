@@ -97,15 +97,19 @@ Fitness is `api`: it has no page.
   `/apps/<token's app_id>/…`. It does so only when that id is a served entry
   whose exposure includes `api`. A token bound to `fitness` gets 403 at
   `/apps/dynasty/…`, at every other R2P route, and at `/apps/fitness/…` when
-  fitness is not `api`.
+  fitness is not `api`. It still reaches the routes of its own groups
+  (`GET /auth/me` and `DELETE /auth/me/token` for `identity`), as today.
 - **A second check.** After routing, `forward` checks again that the served
   app's id equals `app_id`, so a path trick that passes the prefix test
-  still fails.
-- **Other credentials.** A browser session reaches `page` and `page+api`
-  entries, as today. A general API token (bound to no app) is refused at an
-  `api`-only entry. The reason: every caller of such an entry is then
-  `session` or `app-token` (L4). The alternative is a third `X-R2P-Via`
-  value, which the `r2p_app` package would also have to accept.
+  still fails. `AuthContext` carries only `kind` (`api` or `session`) today,
+  so it gains the token's `app_id`; L4's `X-R2P-Via` needs it too.
+- **Other credentials.** A browser session reaches entries whose exposure
+  includes `page` (`page`, `page+api`), as today, and gets 403 at an
+  `api`-only entry. A general API token (bound to no app) keeps reaching
+  `gpu` entries as today, and is refused at every `service` entry. The
+  reason: every caller of a service is then `session` or `app-token` (L4).
+  The alternative is a third `X-R2P-Via` value, which the `r2p_app` package
+  would also have to accept.
 - **The registry.** `CLIENT_APPS` gains `fitness` with groups `["identity"]`.
   The `CLIENT_APPS` key must equal the apps entry's id. The engine checks
   that, or the operator's install does.
@@ -128,8 +132,9 @@ docstring says AF.4; this step moves the headers into AF.3b. Requirements:
 
 - **Exactly one copy of each**, all at the last hop. The GPU edge nginx
   passes the Gateway's copies through and adds none: it is reached only by
-  the Gateway, over mutual TLS. The Pi nginx clears every `X-R2P-*` header a
-  client sends, as a second guard beside `forward`'s allowlist. The package
+  the Gateway, over mutual TLS. The Pi nginx clears each of the five
+  identity headers a client sends, by name (nginx has no wildcard), as a
+  second guard beside `forward`'s allowlist. The package
   refuses a header that arrives twice.
 - **No `"local"` fallback.** `forward` sets `X-R2P-User` to `"local"` when
   there is no auth context. A `service` entry must answer 401 instead,
@@ -175,8 +180,11 @@ Fitness needs 64 MiB: four photos of at most 12 MiB each, plus form fields
   tool policies and proactive settings.
 - **`_FORWARDED_RESPONSE`** gains `location`, `retry-after` and
   `content-disposition`, for every kind.
-  - A `Location` must be a relative path below `/apps/<id>/`, or it is
-    dropped, so an app cannot redirect a person off-site through R2P's name.
+  - A `Location` must be an absolute path (no scheme or host) that starts
+    with `/apps/<id>/` and whose segments pass `forward`'s own path check:
+    no `//`, no backslash, no `.` or `..` segment, no encoded slash or
+    control byte. Anything else is dropped, so an app cannot redirect a
+    person off-site, or to another app, through R2P's name.
   - `Content-Range` is left out until an app needs it.
 
 ### L8. The edge forwards to the app's socket
@@ -240,8 +248,12 @@ and its photo responses are under 16 MiB.
 This step moves a trust boundary (D43). The ADR should record:
 
 1. **Header trust rests on file permissions.**
-   - A service trusts `X-R2P-*` because only the edge (`www-data`) and the
-     socket's owner can open its socket.
+   - A service trusts `X-R2P-*` because only the edge (`www-data`), the
+     socket's owner and root can open its socket. Any other process
+     running as `www-data` on the GPU host could too, so nothing else there
+     may run as `www-data`. The edge's templates do not set nginx's `user`:
+     it is the distribution's default (`www-data` on Debian and Ubuntu),
+     and the install should check it.
    - Until AF.5, the owner is the operator's own login. So any process
      running as the operator can forge any person to fitness. This is
      accepted for a home deployment whose only people are the operator's
@@ -288,7 +300,8 @@ This step moves a trust boundary (D43). The ADR should record:
   - 64 MiB plus one byte gets 413 at every hop.
   - A 64 MiB upload raises the Gateway's memory by far less than 64 MiB.
 - **Headers out.** `Location: /apps/fitness/v1/meals/1` passes;
-  `Location: https://elsewhere/` does not.
+  `https://elsewhere/`, `//elsewhere/`, `/\elsewhere/` and
+  `/apps/fitness/../weightlab/` do not.
 - **Edge.**
   - The rendered location points at the derived socket path.
   - The tmpfiles.d line produces a 2750 folder in group `www-data`.
@@ -301,8 +314,9 @@ This step moves a trust boundary (D43). The ADR should record:
 All in this repository:
 
 1. **Socket path.** Set `FITNESS_AUTH_MODE=r2p` and
-   `FITNESS_ROOT_PATH=/apps/fitness` in `.env`. Point the service's `--uds`
-   at `/run/r2p-svc/fitness/http.sock` (`deploy/systemd/fitness-api.service`).
+   `FITNESS_ROOT_PATH=/apps/fitness` in `.env`. Add
+   `--uds /run/r2p-svc/fitness/http.sock` to the service's `ExecStart`
+   (`deploy/systemd/fitness-api.service`), which passes none today.
 2. **Identity.** Switch identity parsing to `r2p_app.identity` (plan AF.3),
    which refuses a header sent twice. Today
    `fitness.identity.provider.R2PIdentityProvider` reads the first copy.
