@@ -41,9 +41,9 @@ def create_app() -> FastAPI:
             scheduler.stop()
 
     settings = get_settings()
-    app = FastAPI(
-        title="Fitness API", version="0.1.0", lifespan=lifespan, root_path=settings.root_path
-    )
+    # The root path (FITNESS_ROOT_PATH) is the server's to set, not the app's: `fitness.serve`
+    # passes it to uvicorn. FastAPI's own `root_path` argument is deprecated.
+    app = FastAPI(title="Fitness API", version="0.1.0", lifespan=lifespan)
 
     if settings.auth_mode == "r2p":
         from fitness import serve
@@ -92,8 +92,10 @@ def create_app() -> FastAPI:
                     )
             return await call_next(request)
 
+    # R2P mode refuses to start with origins set (`fitness.serve`); this keeps an app
+    # built another way from answering cross-origin requests anyway.
     origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
-    if origins:
+    if origins and settings.auth_mode == "dev":
         # Named origins only, never "*": the API has no sign-in, so the list of pages
         # allowed to call it is the only thing between a random website and the data.
         app.add_middleware(

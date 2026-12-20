@@ -89,6 +89,10 @@ def _check_r2p(settings, uds: str | None) -> list[str]:
         problems.append("Unset FITNESS_API_TOKEN: in R2P mode the Gateway signs people in.")
     if settings.tls_cert_file or settings.tls_key_file:
         problems.append("Unset FITNESS_TLS_CERT_FILE and FITNESS_TLS_KEY_FILE: R2P serves HTTPS.")
+    # Every page reaches the API through R2P's own name, so no origin needs letting in,
+    # and the Gateway decides what a browser may do.
+    if settings.cors_origins.strip():
+        problems.append("Unset FITNESS_CORS_ORIGINS: behind R2P, pages are same-origin.")
     return problems
 
 
@@ -184,7 +188,11 @@ def main() -> None:
         try:
             # Handed over as a descriptor: given a path, uvicorn would make it 0666.
             uvicorn.run(
-                "fitness.app:create_app", factory=True, fd=listener.fileno(), proxy_headers=False
+                "fitness.app:create_app",
+                factory=True,
+                fd=listener.fileno(),
+                root_path=settings.root_path,
+                proxy_headers=False,
             )
         finally:
             listener.close()
@@ -205,6 +213,7 @@ def main() -> None:
         port=args.port,
         ssl_certfile=settings.tls_cert_file,
         ssl_keyfile=settings.tls_key_file,
+        root_path=settings.root_path,
         proxy_headers=False,
     )
 
