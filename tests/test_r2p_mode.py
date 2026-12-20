@@ -1,7 +1,8 @@
 """R2P mode: people come signed in through the R2P Gateway, over a unix socket.
 
-docs/r2p-apps-proposal.md §3.2 and §4. The Gateway names the person in X-R2P-User-Id;
-the API trusts that only because nothing but the R2P edge can open its socket.
+docs/r2p-apps-proposal.md §3.2 and §4, as built in R2P (ADR 0019, API guide §4.3.1).
+The Gateway names the person in its identity headers, X-R2P-User-Id first; the API
+trusts them only because nothing but the R2P edge can open its socket.
 """
 
 import io
@@ -31,6 +32,19 @@ ITEM = {"name": "Grilled salmon", "quantity_g": 180, "kcal": 370, "protein_g": 3
         "search_term": "salmon"}  # fmt: skip
 
 
+def gateway(user_id: str, **override) -> dict[str, str]:
+    """The identity headers R2P's Gateway sets on every request to a service app."""
+    headers = {
+        "X-R2P-User-Id": user_id,
+        "X-R2P-User": "ann",
+        "X-R2P-Display-Name": "Ann%20M%C3%BCller",  # percent-encoded UTF-8
+        "X-R2P-Roles": "user",
+        "X-R2P-Via": "app-token",
+    }
+    headers.update(override)
+    return {k: v for k, v in headers.items() if v is not None}
+
+
 @pytest.fixture
 def served(tmp_path, monkeypatch):
     """What `python -m fitness.serve --uds` sets up before the app starts."""
@@ -54,7 +68,7 @@ def r2p(app, served, monkeypatch):
     api = create_app()
 
     def person(user_id: str | None, **kw) -> TestClient:
-        headers = {"X-R2P-User-Id": user_id} if user_id else {}
+        headers = gateway(user_id) if user_id is not None else {}
         return TestClient(api, headers=headers, client=None, **kw)
 
     person.api = api
@@ -79,7 +93,7 @@ def test_r2p_mode_never_answers_cross_origin(app, served, monkeypatch):
     monkeypatch.setenv("FITNESS_CORS_ORIGINS", "http://evil.test")
     get_settings.cache_clear()
     try:
-        ann = TestClient(create_app(), headers={"X-R2P-User-Id": ANN}, client=None)
+        ann = TestClient(create_app(), headers=gateway(ANN), client=None)
         sent = {"Origin": "http://evil.test"}
         assert "access-control-allow-origin" not in ann.get("/v1/goals", headers=sent).headers
         preflight = ann.options(
@@ -97,14 +111,54 @@ def test_without_an_r2p_id_nobody_is_signed_in(r2p, sent):
     assert answer.json()["error"]["code"] == "unauthorized"
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"X-R2P-User": None},  # every header the Gateway always sets must be there
+        {"X-R2P-Via": None},
+        {"X-R2P-Via": "cookie"},
+        {"X-R2P-User": "Not A Username"},
+        {"X-R2P-Display-Name": "%FF"},  # not UTF-8 once decoded
+    ],
+)
+def test_an_incomplete_or_malformed_header_set_is_nobody(r2p, change):
+    nobody = r2p(None)
+    assert nobody.get("/v1/goals", headers=gateway(ANN, **change)).status_code == 401
+
+
+def test_a_header_sent_twice_is_nobody(r2p):
+    """Two copies mean one is not the Gateway's: neither is believed."""
+    headers = [*gateway(ANN).items(), ("X-R2P-User-Id", BEN)]
+    assert r2p(None).get("/v1/goals", headers=headers).status_code == 401
+
+
+def test_the_person_is_their_id_not_their_name(r2p):
+    """A username can be changed or reused; records follow X-R2P-User-Id alone."""
+    r2p(ANN).post("/v1/goals", json={"category": "strength", "title": "Ann's"})
+    renamed = r2p(None).get("/v1/goals", headers=gateway(ANN, **{"X-R2P-User": "ann2"}))
+    assert [g["title"] for g in renamed.json()] == ["Ann's"]
+    other = r2p(None).get("/v1/goals", headers=gateway(BEN, **{"X-R2P-User": "ann"}))
+    assert other.json() == []
+
+
 def test_the_shared_access_token_is_not_used(r2p):
     # The Gateway never forwards Authorization, so the person is enough.
     assert r2p(ANN).get("/v1/profile").status_code == 200
 
 
+def test_the_api_never_redirects(r2p):
+    """R2P passes a Location only when it points inside /apps/fitness/, and a
+    trailing-slash redirect would carry an absolute URL: a stray slash is a 404."""
+    ann = r2p(ANN, follow_redirects=False, root_path="/apps/fitness")
+    for path in ("/apps/fitness/v1/goals/", "/apps/fitness/v1/profile/"):
+        answer = ann.get(path)
+        assert answer.status_code == 404 and "location" not in answer.headers
+    assert ann.get("/apps/fitness/v1/goals").status_code == 200
+
+
 def test_requests_over_tcp_are_refused(r2p):
     """Over TCP, anyone could send the header: only the socket is trusted."""
-    over_tcp = TestClient(r2p.api, headers={"X-R2P-User-Id": ANN})
+    over_tcp = TestClient(r2p.api, headers=gateway(ANN))
     for path in ("/v1/profile", "/healthz"):
         answer = over_tcp.get(path)
         assert answer.status_code == 403
@@ -318,10 +372,11 @@ def test_a_record_saved_during_a_move_is_never_deleted(client):
     assert titles == ["Saved mid-move"]
 
 
-@pytest.mark.parametrize("stop", ["SIGTERM", "SIGINT"])
-def test_stopping_the_server_removes_its_socket(tmp_path, stop):
+@pytest.mark.parametrize("stop,given", [("SIGTERM", "setting"), ("SIGINT", "flag")])
+def test_stopping_the_server_removes_its_socket(tmp_path, stop, given):
     """systemd stops a service with SIGTERM, after which uvicorn raises the signal
-    again. The server must still exit cleanly and leave no socket behind."""
+    again. The server must still exit cleanly and leave no socket behind. The socket
+    comes from FITNESS_SOCKET_PATH (as the boot service sets it) or from --uds."""
     import os
     import signal
     import subprocess
@@ -336,9 +391,11 @@ def test_stopping_the_server_removes_its_socket(tmp_path, stop):
         "FITNESS_TLS_CERT_FILE": "",
         "FITNESS_TLS_KEY_FILE": "",
         "FITNESS_PROACTIVE_INTERVAL_SECONDS": "0",
+        "FITNESS_SOCKET_PATH": str(path) if given == "setting" else "",
     }
+    flag = ["--uds", str(path)] if given == "flag" else []
     server = subprocess.Popen(
-        [sys.executable, "-m", "fitness.serve", "--uds", str(path)],
+        [sys.executable, "-m", "fitness.serve", *flag],
         env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,

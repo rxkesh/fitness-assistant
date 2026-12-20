@@ -53,7 +53,11 @@ def create_app() -> FastAPI:
     settings = get_settings()
     # The root path (FITNESS_ROOT_PATH) is the server's to set, not the app's: `fitness.serve`
     # passes it to uvicorn. FastAPI's own `root_path` argument is deprecated.
-    app = FastAPI(title="Fitness API", version="0.1.0", lifespan=lifespan)
+    # No redirect from `/v1/goals/` to `/v1/goals`: Starlette's would carry an absolute
+    # URL, which R2P drops (it passes a Location only inside /apps/fitness/), leaving
+    # a client a redirect to nowhere. A path with a stray slash is simply not found,
+    # the same in every mode.
+    app = FastAPI(title="Fitness API", version="0.1.0", lifespan=lifespan, redirect_slashes=False)
 
     if settings.auth_mode == "r2p":
         from fitness import serve

@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from fastapi import Depends, Request
+from r2p_app.errors import IdentityMissing
+from r2p_app.identity import identity_from_scope
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
@@ -36,25 +38,24 @@ class DevIdentityProvider:
         return Identity(provider="dev", subject="local-user")
 
 
-R2P_USER_ID_HEADER = "x-r2p-user-id"
-
-
 class R2PIdentityProvider:
-    """Behind the R2P Gateway (docs/r2p-apps-proposal.md §3.2).
+    """Behind the R2P Gateway (R2P ADR 0019, API guide §4.3.1).
 
-    The Gateway checks the person's session or app token, strips anything the client
-    sent under these names, and sets X-R2P-User-Id to their R2P id, which never
-    changes. This trusts the header only because the API then listens on a unix socket
-    that only the R2P edge may open; the app refuses requests over TCP in this mode.
+    The Gateway checks the person's session or app token, drops anything the client
+    sent under these names, and sets the identity headers: X-R2P-User-Id is their R2P
+    id, which never changes, and is what records are kept under. `r2p_app.identity`
+    reads them and refuses a set that is incomplete, malformed or has a header twice
+    (two copies would mean one of them is not the Gateway's). This trusts the headers
+    only because the API then listens on a unix socket that only the R2P edge may
+    open; the app refuses requests over TCP in this mode.
     """
 
     def resolve(self, request: Request) -> Identity:
-        sent = request.headers.get(R2P_USER_ID_HEADER, "")
         try:
-            subject = uuid.UUID(sent)
-        except ValueError:
+            who = identity_from_scope(request.scope)
+        except IdentityMissing:
             raise UnauthorizedError("not signed in through R2P") from None
-        return Identity(provider="r2p", subject=str(subject))
+        return Identity(provider="r2p", subject=who.user_id)
 
 
 def get_identity_provider() -> IdentityProvider:

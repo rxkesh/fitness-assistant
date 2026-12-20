@@ -517,6 +517,27 @@ request identifies anyone.
   uvicorn directly), `FITNESS_ROOT_PATH` only prefixes the photo links.
 - `python -m fitness.identity move` lists the target's settings it replaces
   (a default profile, notification settings), in a dry run as well.
+- **Ready for R2P's phase 1 lite** (r2p-engine AF.3b, merged 2026-12-19, ADR 0019
+  still to be accepted):
+  - Identity is read with R2P's own `r2p_app.identity` (the `r2p-app` package,
+    0.35.0), not by hand, so fitness and R2P agree on the header set: all of
+    `X-R2P-User-Id`, `X-R2P-User` and `X-R2P-Via` must be there and well formed,
+    and a header sent twice is refused, since one copy would not be the Gateway's.
+    Records stay keyed by the id alone.
+  - The package is a git dependency pinned to the AF.3b merge commit (6c2d261),
+    because it is published nowhere else. Installing fitness therefore needs read
+    access to the private r2p-engine repository (the `gh` credentials on this
+    host); a Docker build would too. Moving the pin is a deliberate change, made
+    when R2P's API version moves.
+  - The socket path can come from `FITNESS_SOCKET_PATH`, so the boot service
+    switches modes by `.env` alone; `--uds` still overrides it. Switching over is
+    in `docs/operations.md`.
+  - No trailing-slash redirects (`redirect_slashes=False`): Starlette's carries an
+    absolute URL, and R2P passes a `Location` only inside `/apps/fitness/`, so a
+    client would get a redirect with no address. A stray slash is a 404 instead.
+  - The rest of fitness's serve helper (start-up checks, the schema check, exit
+    status 3) stays its own rather than `r2p_app.serve`: it was the source of that
+    helper and does more.
 
 ## Running at boot
 

@@ -191,11 +191,13 @@ To keep it running across reboots, install it as systemd user services:
 `scripts/service.sh install` ([docs/operations.md](docs/operations.md)). The server
 never migrates on its own; it refuses to start until `make migrate` has been run.
 
-`make run-r2p` runs it as it will run behind R2P (see
+`make run-r2p` runs it as it runs behind R2P (see
 [docs/r2p-apps-proposal.md](docs/r2p-apps-proposal.md)): people are signed in by the
-R2P Gateway, which names them in `X-R2P-User-Id`, and the API listens only on the
-unix socket `.dev/fitness.sock` (mode 0660) for the R2P edge to forward to. Try it
-with `curl --unix-socket .dev/fitness.sock -H "X-R2P-User-Id: <uuid>" http://x/v1/profile`.
+R2P Gateway, which names them in its `X-R2P-*` headers, and the API listens only on
+the unix socket `.dev/fitness.sock` (mode 0660) for the R2P edge to forward to. Try
+it with `curl --unix-socket .dev/fitness.sock -H "X-R2P-User-Id: <uuid>"
+-H "X-R2P-User: me" -H "X-R2P-Via: app-token" http://x/v1/profile`. Switching the
+boot service over: [docs/operations.md](docs/operations.md#switching-to-r2p).
 To keep what you recorded in dev mode, move it to your R2P id (from R2P's
 `GET /auth/me`) before or after you first sign in:
 `uv run python -m fitness.identity move dev:local-user r2p:<your id> --dry-run`, then

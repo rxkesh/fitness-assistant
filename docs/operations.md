@@ -54,6 +54,62 @@ installs packages itself (`uv run --no-sync`).
   `systemctl --user start fitness-api`.
 - **Stopping the database** stops the API too.
 
+## Switching to R2P
+
+R2P serves fitness at `https://<r2p host>/apps/fitness/` (R2P plan AF.3b, merged
+2026-12-19, HTTP API 0.35.0): its Gateway signs people in, sends the API who they
+are, and forwards over this host's unix socket. The service keeps running from this
+checkout as your user; only `.env` changes.
+
+**Not before** you have accepted R2P's ADR 0019 (`docs/architecture/decisions/0019-…`
+in r2p-engine). R2P's own steps are its `docs/deployment/gpu-apps.md` §7.1.
+
+1. **R2P's side**, from r2p-engine on this host (§7.1 there): `owner = "richu"`
+   under `[gpu.services.fitness]` in `deploy/site.toml`, then
+   `python -m scripts.site service fitness` and the `sudo` line it prints. Check:
+   `stat -c '%a %U:%G' /run/r2p-svc/fitness` shows `2750 richu:www-data`.
+2. **Your R2P id.** Sign in to R2P and read `principal.id` from `GET /auth/me`.
+3. **Stop and back up:**
+   ```bash
+   systemctl --user stop fitness-api
+   .dev/pg/bin/pg_dump -h 127.0.0.1 -p 54329 -U fitness -Fc fitness > backup-$(date +%F).dump
+   ```
+4. **Move your data** to your R2P id (dry run first; it lists what moves):
+   ```bash
+   uv run python -m fitness.identity move dev:local-user r2p:<your id> --dry-run
+   uv run python -m fitness.identity move dev:local-user r2p:<your id>
+   ```
+5. **Settings.** Keep a copy for going back: `cp -p .env .dev/env.before-r2p`
+   (`.dev/` is not tracked, and `-p` keeps the file's mode 600). Then in `.env`:
+   `FITNESS_AUTH_MODE=r2p`,
+   `FITNESS_ROOT_PATH=/apps/fitness`,
+   `FITNESS_SOCKET_PATH=/run/r2p-svc/fitness/http.sock`, and remove
+   `FITNESS_API_TOKEN`, `FITNESS_TLS_CERT_FILE`, `FITNESS_TLS_KEY_FILE` and
+   `FITNESS_CORS_ORIGINS` (R2P mode refuses to start with any of them).
+6. **Start and check** the socket:
+   ```bash
+   systemctl --user start fitness-api
+   stat -c '%a %G' /run/r2p-svc/fitness/http.sock    # 660 www-data
+   sudo -u nobody curl -s --unix-socket /run/r2p-svc/fitness/http.sock http://x/healthz  # must fail
+   ```
+7. **R2P's edge and Pi** (§7.1 steps 4–6 there), then from a phone with a token
+   from the app's device sign-in: `GET https://<r2p host>/apps/fitness/healthz`
+   answers; `/apps/fitness/v1/profile` shows your profile.
+8. **Close the old way in:** the firewall rule for port 8000, and the shared token
+   in the clients.
+
+**Going back:** stop the service, restore `.env` (`cp -p .dev/env.before-r2p .env`),
+move the data back (`uv run python -m fitness.identity move r2p:<your id>
+dev:local-user`, dry run first), and start it. If step 8 is done, open port 8000
+again and give the clients the shared token. The dump from step 3 is the last
+resort: it holds everything as it was before the move.
+
+**What stays as it is:** the database (still this repository's PostgreSQL), and
+inference, which still uses your own R2P token from `.env` until R2P can act on a
+person's behalf (its ADR 0016). `GET /v1/calendar.ics` cannot be subscribed to
+behind R2P, because calendar apps cannot sign in; writing events to your calendar
+through R2P (its M25.6) replaces it.
+
 ## Known limits
 
 - **The database accepts any local connection without a password.** It listens on
@@ -64,5 +120,5 @@ installs packages itself (`uv run --no-sync`).
 - **Secrets are read from `.env`** (mode 600), not from systemd credentials. That is
   planned for when the backend runs behind R2P.
 - **The API is plain HTTP on the network**, as `make run-lan` was. HTTPS comes with
-  the move behind the R2P Gateway. The unit then runs R2P mode on a unix socket
-  instead (`--uds`, see the R2P mode section of `docs/decisions.md`).
+  the move behind the R2P Gateway (above), where the unit runs R2P mode on a unix
+  socket instead.
