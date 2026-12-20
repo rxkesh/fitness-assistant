@@ -20,6 +20,8 @@ Restart=on-failure
 RestartSec=5
 # 3: it refused to start (settings or schema); retrying would not help. See `status`.
 RestartPreventExitStatus=3
+# uv passes on the SIGTERM of a normal stop as exit 143; that stop is clean.
+SuccessExitStatus=143
 
 [Install]
 WantedBy=default.target
