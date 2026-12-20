@@ -72,6 +72,24 @@ def test_the_gateway_names_the_person(r2p):
     assert r2p(ANN.upper()).get("/v1/goals").json()[0]["title"] == "Ann's"
 
 
+def test_r2p_mode_never_answers_cross_origin(app, served, monkeypatch):
+    """Behind R2P every page is same-origin; an origin left in the settings must not
+    let another site's page read anyone's data."""
+    monkeypatch.setenv("FITNESS_AUTH_MODE", "r2p")
+    monkeypatch.setenv("FITNESS_CORS_ORIGINS", "http://evil.test")
+    get_settings.cache_clear()
+    try:
+        ann = TestClient(create_app(), headers={"X-R2P-User-Id": ANN}, client=None)
+        sent = {"Origin": "http://evil.test"}
+        assert "access-control-allow-origin" not in ann.get("/v1/goals", headers=sent).headers
+        preflight = ann.options(
+            "/v1/goals", headers={**sent, "Access-Control-Request-Method": "POST"}
+        )
+        assert "access-control-allow-origin" not in preflight.headers
+    finally:
+        get_settings.cache_clear()
+
+
 @pytest.mark.parametrize("sent", [None, "", "richu", "1234", "01a2-not-a-uuid"])
 def test_without_an_r2p_id_nobody_is_signed_in(r2p, sent):
     answer = r2p(sent).get("/v1/goals")
@@ -134,8 +152,10 @@ def test_the_root_path_is_checked(bad):
 # --- the server -----------------------------------------------------------------------
 
 
-def r2p_settings(token=None, cert=None):
-    return SimpleNamespace(auth_mode="r2p", api_token=token, tls_cert_file=cert, tls_key_file=None)
+def r2p_settings(token=None, cert=None, cors=""):
+    return SimpleNamespace(
+        auth_mode="r2p", api_token=token, tls_cert_file=cert, tls_key_file=None, cors_origins=cors
+    )
 
 
 def test_r2p_mode_listens_only_on_a_socket(tmp_path):
@@ -145,6 +165,7 @@ def test_r2p_mode_listens_only_on_a_socket(tmp_path):
     assert "folder does not exist" in check(r2p_settings(), str(tmp_path / "no" / "x.sock"))[0]
     assert "FITNESS_API_TOKEN" in check(r2p_settings(token="t" * 40), sock)[0]
     assert "R2P serves HTTPS" in check(r2p_settings(cert="c.pem"), sock)[0]
+    assert "FITNESS_CORS_ORIGINS" in check(r2p_settings(cors="http://localhost:5173"), sock)[0]
 
     (tmp_path / "file").write_text("")
     assert "not a socket" in check(r2p_settings(), str(tmp_path / "file"))[0]
@@ -172,13 +193,20 @@ def test_moving_an_account_to_an_r2p_sign_in(client, r2p, capsys):
 
     with get_sessionmaker()() as db:
         planned = move(db, alice, target, dry_run=True)
-    assert planned["goals"] == 1 and planned["observations"] == 1
+    assert planned.moved["goals"] == 1 and planned.moved["observations"] == 1
+    assert planned.replaced == {}  # Ann has never signed in
     assert r2p(ANN).get("/v1/goals").json() == []  # a dry run changes nothing
 
-    # Ann signed in once before the move: her empty account gives way.
+    # Ann signed in once before the move: her empty account gives way, and both the
+    # dry run and the move say that her settings are replaced.
     assert r2p(ANN).get("/v1/profile").status_code == 200
+    capsys.readouterr()
+    assert main(["move", "test:alice", f"r2p:{ANN}", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "Would replace" in out and "user_profiles: 1" in out
     assert main(["move", "test:alice", f"r2p:{ANN}"]) == 0
-    assert "Moved" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Moved" in out and "Replaced" in out
     assert [g["title"] for g in r2p(ANN).get("/v1/goals").json()] == ["From dev mode"]
 
     # Moving onto someone who has data is refused, and changes nothing.

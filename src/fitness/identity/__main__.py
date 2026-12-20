@@ -10,12 +10,14 @@ Every row points at the account's internal id, so the move only changes which
 sign-in the account answers to; it can be undone by moving back. The target must
 not have recorded anything yet. An account that only exists because the person
 opened the app once (a default profile, notification settings) is removed first,
-and the moved account's settings take its place.
+and the moved account's settings take its place: the command lists those settings,
+in a dry run too, so nothing is replaced unannounced.
 """
 
 import argparse
 import sys
 import uuid
+from dataclasses import dataclass, field
 
 from sqlalchemy import Table, func, select
 from sqlalchemy.exc import IntegrityError
@@ -34,6 +36,14 @@ SETTINGS_TABLES = frozenset({"user_profiles", "proactive_settings"})
 
 class MoveError(Exception):
     pass
+
+
+@dataclass
+class MovePlan:
+    moved: dict[str, int]
+    """Rows that now answer to the target sign-in, per table."""
+    replaced: dict[str, int] = field(default_factory=dict)
+    """The target's own settings rows, removed so the moved account's take their place."""
 
 
 def parse_identity(text: str) -> Identity:
@@ -83,17 +93,20 @@ def _find(db: Session, who: Identity) -> User | None:
     )
 
 
-def move(db: Session, source: Identity, target: Identity, *, dry_run: bool) -> dict[str, int]:
-    """Point the source account at the target sign-in. Returns what moved, per table."""
+def move(db: Session, source: Identity, target: Identity, *, dry_run: bool) -> MovePlan:
+    """Point the source account at the target sign-in. Returns what moved and what the
+    target loses, per table."""
     if source == target:
         raise MoveError("the source and the target are the same")
     user = _find(db, source)
     if user is None:
         raise MoveError(f"no account signs in as {source.provider}:{source.subject}")
-    moved = owned_rows(db, user.id)
+    plan = MovePlan(moved=owned_rows(db, user.id))
     existing = _find(db, target)
     if existing is not None:
-        theirs = {t: n for t, n in owned_rows(db, existing.id).items() if t not in SETTINGS_TABLES}
+        rows = owned_rows(db, existing.id)
+        plan.replaced = {t: n for t, n in rows.items() if t in SETTINGS_TABLES}
+        theirs = {t: n for t, n in rows.items() if t not in SETTINGS_TABLES}
         if theirs:
             listed = ", ".join(f"{t} ({n})" for t, n in sorted(theirs.items()))
             raise MoveError(
@@ -102,7 +115,7 @@ def move(db: Session, source: Identity, target: Identity, *, dry_run: bool) -> d
             )
     if dry_run:
         db.rollback()
-        return moved
+        return plan
     if existing is not None:
         db.delete(existing)
         db.flush()
@@ -116,7 +129,7 @@ def move(db: Session, source: Identity, target: Identity, *, dry_run: bool) -> d
             f"{target.provider}:{target.subject} signed in during the move; nothing was "
             "moved. Run it again."
         ) from None
-    return moved
+    return plan
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -131,15 +144,20 @@ def main(argv: list[str] | None = None) -> int:
     try:
         source, target = parse_identity(args.source), parse_identity(args.target)
         with get_sessionmaker()() as db:
-            moved = move(db, source, target, dry_run=args.dry_run)
+            plan = move(db, source, target, dry_run=args.dry_run)
     except MoveError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    total = sum(moved.values())
+    who = f"{target.provider}:{target.subject}"
     verb = "Would move" if args.dry_run else "Moved"
-    print(f"{verb} {total} row(s) to {target.provider}:{target.subject}")
-    for name, n in sorted(moved.items()):
+    print(f"{verb} {sum(plan.moved.values())} row(s) to {who}")
+    for name, n in sorted(plan.moved.items()):
         print(f"  {name}: {n}")
+    if plan.replaced:
+        verb = "Would replace" if args.dry_run else "Replaced"
+        print(f"{verb} {who}'s own settings with the moved account's:")
+        for name, n in sorted(plan.replaced.items()):
+            print(f"  {name}: {n}")
     return 0
 
 

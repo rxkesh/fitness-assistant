@@ -7,6 +7,8 @@ route added later is covered too, or the sweep fails until it is:
 - Bob tries every route on each of her ids: each one must answer 404.
 - Bob reads every route that lists or sums things: none may show her ids or text.
 - Alice's records read the same afterwards: none of Bob's writes landed.
+- Dave, with records of his own, writes each one again pointing at one of hers
+  (a meal of her food, a session of her template): each is refused.
 """
 
 import json
@@ -69,7 +71,9 @@ def photo() -> bytes:
     return out.getvalue()
 
 
-def seed(client, model) -> tuple[dict[str, str], dict[tuple[str, str], dict]]:
+def seed(
+    client, model, who="alice", mark=MARK
+) -> tuple[dict[str, str], dict[tuple[str, str], dict]]:
     """Alice's records in every area: (her id for each path parameter, the bodies
     she used, by route, for Bob to send back)."""
     ids: dict[str, str] = {}
@@ -77,107 +81,108 @@ def seed(client, model) -> tuple[dict[str, str], dict[tuple[str, str], dict]]:
 
     client.patch("/v1/profile", json={"timezone": "UTC"})
     ids["pref_id"] = created(
-        client.post("/v1/profile/preferences", json={"kind": "food_dislike", "value": MARK})
+        client.post("/v1/profile/preferences", json={"kind": "food_dislike", "value": mark})
     )["id"]
     ids["observation_id"] = created(
-        client.post("/v1/observations", json={"kind": "body_weight", "value": 81, "note": MARK})
+        client.post("/v1/observations", json={"kind": "body_weight", "value": 81, "note": mark})
     )["id"]
     ids["goal_id"] = created(
-        client.post("/v1/goals", json={"category": "strength", "title": MARK})
+        client.post("/v1/goals", json={"category": "strength", "title": mark})
     )["id"]
 
-    food = {"name": MARK, "kcal": 165, "protein_g": 31, "carbs_g": 0, "fat_g": 3.6}
+    food = {"name": mark, "kcal": 165, "protein_g": 31, "carbs_g": 0, "fat_g": 3.6}
     ids["food_id"] = created(client.post("/v1/nutrition/foods", json=food))["id"]
-    meal = {"name": MARK, "items": [{"food_id": ids["food_id"], "quantity_g": 200}]}
+    meal = {"name": mark, "items": [{"food_id": ids["food_id"], "quantity_g": 200}]}
     ids["meal_id"] = created(client.post("/v1/nutrition/meals", json=meal))["id"]
     bodies["PUT", "/v1/nutrition/meals/{meal_id}"] = meal
     client.put("/v1/nutrition/targets", json={"kcal": 2345})
 
     recipe = {
-        "name": MARK,
+        "name": mark,
         "servings": 2,
         "ingredients": [{"food_id": ids["food_id"], "quantity_g": 400}],
     }
     ids["recipe_id"] = created(client.post("/v1/recipes", json=recipe))["id"]
     bodies["PUT", "/v1/recipes/{recipe_id}"] = recipe
     entry = {"date": SOON.date().isoformat(), "slot": "dinner", "recipe_id": ids["recipe_id"]}
-    plan = created(client.post("/v1/meal-plans", json={"name": MARK, "entries": [entry]}))
+    plan = created(client.post("/v1/meal-plans", json={"name": mark, "entries": [entry]}))
     ids["plan_id"] = plan["id"]
     ids["entry_id"] = plan["days"][0]["entries"][0]["id"]
     bodies["POST", "/v1/meal-plans/{plan_id}/entries"] = entry
     shopping = created(client.post(f"/v1/meal-plans/{ids['plan_id']}/shopping-list"))
     ids["list_id"] = shopping["id"]
-    item = {"name": MARK, "quantity_g": 100}
+    item = {"name": mark, "quantity_g": 100}
     ids["item_id"] = created(client.post(f"/v1/shopping-lists/{ids['list_id']}/items", json=item))[
         "items"
     ][-1]["id"]
     bodies["POST", "/v1/shopping-lists/{list_id}/items"] = item
     bodies["PATCH", "/v1/shopping-lists/{list_id}/items/{item_id}"] = {"checked": True}
 
-    ex = {"name": MARK, "modality": "strength", "muscle_groups": ["chest"]}
+    ex = {"name": mark, "modality": "strength", "muscle_groups": ["chest"]}
     ids["exercise_id"] = created(client.post("/v1/training/exercises", json=ex))["id"]
     template = {
-        "name": MARK,
+        "name": mark,
         "exercises": [{"exercise_id": ids["exercise_id"], "target_sets": 3}],
     }
     ids["template_id"] = created(client.post("/v1/training/templates", json=template))["id"]
     bodies["PUT", "/v1/training/templates/{template_id}"] = template
-    program = {"name": MARK, "days": [{"template_id": ids["template_id"]}, {"label": "Rest"}]}
-    ids["program_id"] = created(client.post("/v1/training/programs", json=program))["id"]
+    program = {"name": mark, "days": [{"template_id": ids["template_id"]}, {"label": "Rest"}]}
+    made = created(client.post("/v1/training/programs", json=program))
+    ids["program_id"], ids["program_day_id"] = made["id"], made["days"][0]["id"]
     session = {
         "started_at": "2026-12-01T18:00:00Z",
-        "notes": MARK,
+        "notes": mark,
         "sets": [{"exercise_id": ids["exercise_id"], "reps": 5, "weight_kg": 100}],
     }
     ids["session_id"] = created(client.post("/v1/training/sessions", json=session))["id"]
     bodies["PUT", "/v1/training/sessions/{session_id}"] = session
 
-    event = {"title": MARK, "starts_at": SOON.isoformat(), "notes": MARK}
+    event = {"title": mark, "starts_at": SOON.isoformat(), "notes": mark}
     ids["event_id"] = created(client.post("/v1/schedule/events", json=event))["id"]
-    created(client.put("/v1/recovery/checkins/2026-12-01", json={"note": MARK, "energy": 3}), 200)
+    created(client.put("/v1/recovery/checkins/2026-12-01", json={"note": mark, "energy": 3}), 200)
     ids["review_id"] = created(client.post("/v1/coaching/reviews"))["id"]
 
     with get_sessionmaker()() as db:
         from fitness.identity.models import User
 
-        alice = db.query(User.id).filter(User.subject == "alice").scalar()
+        owner = db.query(User.id).filter(User.subject == who).scalar()
         note = Notification(
-            user_id=alice,
+            user_id=owner,
             kind="morning_briefing",
-            dedupe_key=MARK,
-            title=MARK,
-            body=MARK,
+            dedupe_key=mark,
+            title=mark,
+            body=mark,
             created_at=datetime.now(UTC),
         )
         db.add(note)
         db.commit()
         ids["notification_id"] = str(note.id)
 
-    report = {"items": [{"name": MARK, "quantity_g": 100, "kcal": 200, "search_term": "x"}]}
+    report = {"items": [{"name": mark, "quantity_g": 100, "kcal": 200, "search_term": "x"}]}
     model(turn("report_meal", report))
     draft = created(
         client.post(
             "/v1/nutrition/meal-drafts",
-            data={"text": MARK},
+            data={"text": mark},
             files=[("images", ("a.jpg", photo(), "image/jpeg"))],
         )
     )
     ids["draft_id"], ids["image_id"] = draft["id"], draft["images"][0]["id"]
     model(
-        turn("log_meal", {"items": [{"name": MARK, "kcal": 300, "protein_g": 10}]}),
+        turn("log_meal", {"items": [{"name": mark, "kcal": 300, "protein_g": 10}]}),
         AssistantTurn(content="proposed", model="fake"),
     )
     ids["session_id_agent"] = created(
         client.post("/v1/agent/sessions", json={"workflow": "coach"})
     )["id"]
     run = created(
-        client.post(f"/v1/agent/sessions/{ids['session_id_agent']}/runs", json={"message": MARK}),
+        client.post(f"/v1/agent/sessions/{ids['session_id_agent']}/runs", json={"message": mark}),
         200,
     )
     assert run["actions"], run
     ids["action_id"] = run["actions"][0]["id"]
-    bodies["POST", "/v1/agent/sessions/{session_id}/runs"] = {"message": MARK}
-    bodies["POST", "/v1/agent/sessions/{session_id}/runs/stream"] = {"message": MARK}
+    bodies["POST", "/v1/agent/sessions/{session_id}/runs"] = {"message": mark}
+    bodies["POST", "/v1/agent/sessions/{session_id}/runs/stream"] = {"message": mark}
     return ids, bodies
 
 
@@ -277,3 +282,149 @@ QUERY = {
         "end": (SOON + timedelta(days=1)).date().isoformat(),
     },
 }
+
+
+# Every reference to another record that a request body can carry, by route: one or
+# more bodies, with each reference as a {placeholder}. The test checks this covers
+# every `*_id` field in every request schema, so a new reference must be added here.
+DAY = SOON.date().isoformat()
+# Clear of the event seed() makes at SOON, and of each other.
+LATER = (SOON - timedelta(hours=4)).isoformat()
+EARLIER = (SOON - timedelta(hours=6)).isoformat()
+REFS = {
+    ("POST", "/v1/nutrition/meals"): [
+        {"name": "m", "items": [{"food_id": "{food_id}", "quantity_g": 100}]}
+    ],
+    ("PUT", "/v1/nutrition/meals/{meal_id}"): [
+        {"name": "m", "items": [{"food_id": "{food_id}", "quantity_g": 100}]}
+    ],
+    ("PATCH", "/v1/nutrition/meal-drafts/{draft_id}"): [
+        {"items": [{"name": "m", "food_id": "{food_id}", "quantity_g": 100}]}
+    ],
+    ("POST", "/v1/recipes"): [
+        {"name": "r", "servings": 1, "ingredients": [{"food_id": "{food_id}", "quantity_g": 50}]}
+    ],
+    ("PUT", "/v1/recipes/{recipe_id}"): [
+        {"name": "r", "servings": 1, "ingredients": [{"food_id": "{food_id}", "quantity_g": 50}]}
+    ],
+    ("POST", "/v1/meal-plans"): [
+        {"name": "p", "entries": [{"date": DAY, "slot": "lunch", "recipe_id": "{recipe_id}"}]}
+    ],
+    # The plan's own day: a plan spans at most 14 days.
+    ("POST", "/v1/meal-plans/{plan_id}/entries"): [
+        {"date": DAY, "slot": "lunch", "recipe_id": "{recipe_id}"}
+    ],
+    ("PATCH", "/v1/meal-plans/{plan_id}/entries/{entry_id}"): [{"recipe_id": "{recipe_id}"}],
+    ("POST", "/v1/training/templates"): [
+        {"name": "t", "exercises": [{"exercise_id": "{exercise_id}", "target_sets": 3}]}
+    ],
+    ("PUT", "/v1/training/templates/{template_id}"): [
+        {"name": "t", "exercises": [{"exercise_id": "{exercise_id}", "target_sets": 3}]}
+    ],
+    ("POST", "/v1/training/programs"): [{"name": "p", "days": [{"template_id": "{template_id}"}]}],
+    ("PATCH", "/v1/training/programs/{program_id}"): [{"days": [{"template_id": "{template_id}"}]}],
+    ("POST", "/v1/training/sessions"): [
+        {
+            "started_at": "2026-12-02T18:00:00Z",
+            "sets": [{"exercise_id": "{exercise_id}", "reps": 5, "weight_kg": 60}],
+        },
+        {"started_at": "2026-12-02T18:00:00Z", "template_id": "{template_id}"},
+        {"started_at": "2026-12-02T18:00:00Z", "program_day_id": "{program_day_id}"},
+    ],  # fmt: skip
+    ("PUT", "/v1/training/sessions/{session_id}"): [
+        {
+            "started_at": "2026-12-02T18:00:00Z",
+            "sets": [{"exercise_id": "{exercise_id}", "reps": 5, "weight_kg": 60}],
+        }
+    ],  # fmt: skip
+    ("POST", "/v1/schedule/events"): [
+        {"starts_at": LATER, "duration_min": 30, "template_id": "{template_id}"},
+        {"starts_at": EARLIER, "duration_min": 30, "program_day_id": "{program_day_id}"},
+    ],
+}
+# `*_id` fields that name something outside the API, not another record.
+NOT_REFERENCES = {"external_id": "the id of a food or reading in an outside source"}
+PLACEHOLDER = re.compile(r"\{(\w+)\}")
+
+
+def body_references(app):
+    """(method, path) -> the `*_id` fields any of its request bodies may carry."""
+    spec = app.openapi()
+    schemas = spec["components"]["schemas"]
+
+    def fields(schema, seen=frozenset()):
+        if "$ref" in schema:
+            name = schema["$ref"].rsplit("/", 1)[-1]
+            return set() if name in seen else fields(schemas[name], seen | {name})
+        found = set()
+        for key, value in schema.get("properties", {}).items():
+            if key.endswith("_id") and key not in NOT_REFERENCES:
+                found.add(key)
+            found |= fields(value, seen)
+        for key in ("items", "additionalProperties"):
+            if isinstance(schema.get(key), dict):
+                found |= fields(schema[key], seen)
+        for key in ("anyOf", "allOf", "oneOf"):
+            for part in schema.get(key, []):
+                found |= fields(part, seen)
+        return found
+
+    refs = {}
+    for path, operations in spec["paths"].items():
+        for method, operation in operations.items():
+            content = operation.get("requestBody", {}).get("content", {})
+            found = set().union(*(fields(c["schema"]) for c in content.values()))
+            if found:
+                refs[method.upper(), path] = found
+    return refs
+
+
+def placed(body, values: dict[str, str]):
+    """The body with each {placeholder} replaced from `values`."""
+    text = json.dumps(body)
+    for name in set(PLACEHOLDER.findall(text)):
+        text = text.replace('"{' + name + '}"', json.dumps(values[name]))
+    return json.loads(text)
+
+
+def test_one_person_never_points_at_anothers_records(app, client, model):
+    """A record of one's own that names someone else's food, recipe, exercise,
+    template or program day is refused: it would show their record's name and
+    numbers inside one's own meal, plan or session."""
+    alice, _ = seed(client, model)
+    dave = TestClient(app, headers={"x-test-user": "dave"})
+    own, _ = seed(dave, model, who="dave", mark="dave-own-c41e")
+
+    found = body_references(app)
+    covered = {
+        route: {name for body in bodies for name in PLACEHOLDER.findall(json.dumps(body))}
+        for route, bodies in REFS.items()
+    }
+    missing = {r: f - covered.get(r, set()) for r, f in found.items() if f - covered.get(r, set())}
+    assert not missing, f"bodies that can name another record: add them to REFS: {missing}"
+    assert set(REFS) <= set(found), "REFS lists a route that names no record"
+
+    mine = [p for m, p, params in api_routes(app) if m == "GET" and not params]
+    before = {p: client.get(p, params=QUERY.get(p, {})).content for p in mine}
+
+    accepted, shown = {}, {}
+    for (method, path), bodies in REFS.items():
+        url = fill(path, set(re.findall(r"{(\w+)}", path)), own)
+        for body in bodies:
+            for name in set(PLACEHOLDER.findall(json.dumps(body))):
+                # Only this one reference is Alice's; everything else is Dave's own.
+                theirs = placed(body, {**own, name: alice[name]})
+                answer = dave.request(method, url, json=theirs)
+                if answer.status_code not in (404, 422):
+                    accepted[method, path, name] = answer.status_code
+                if MARK in answer.text:
+                    shown[method, path, name] = answer.text[:300]
+                # The same body naming Dave's own record is fine, so the refusal
+                # above was for the reference and nothing else.
+                ok = dave.request(method, url, json=placed(body, own))
+                assert ok.status_code < 300, (method, path, name, ok.text)
+    assert accepted == {}, "Dave's record was saved pointing at one of Alice's"
+    assert shown == {}, "a refusal showed Dave something of Alice's"
+
+    after = {p: client.get(p, params=QUERY.get(p, {})).content for p in mine}
+    assert after == before, "a request of Dave's changed Alice's records"

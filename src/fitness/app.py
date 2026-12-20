@@ -27,6 +27,16 @@ from fitness.scheduling.router import router as scheduling_router
 from fitness.training.router import router as training_router
 
 
+def _route_path(scope) -> str:
+    """The path the routes see. Given a root path (FITNESS_ROOT_PATH), uvicorn puts it
+    in front of every request's path, and routing takes it off again; a check on the
+    path must take it off too, or `/apps/fitness/v1/...` would not look like `/v1`."""
+    path, root = scope["path"], scope.get("root_path", "")
+    if root and (path == root or path.startswith(root + "/")):
+        return path[len(root) :] or "/"
+    return path
+
+
 def create_app() -> FastAPI:
     get_identity_provider()  # fail at startup, not on first request, if auth is misconfigured
 
@@ -41,9 +51,9 @@ def create_app() -> FastAPI:
             scheduler.stop()
 
     settings = get_settings()
-    app = FastAPI(
-        title="Fitness API", version="0.1.0", lifespan=lifespan, root_path=settings.root_path
-    )
+    # The root path (FITNESS_ROOT_PATH) is the server's to set, not the app's: `fitness.serve`
+    # passes it to uvicorn. FastAPI's own `root_path` argument is deprecated.
+    app = FastAPI(title="Fitness API", version="0.1.0", lifespan=lifespan)
 
     if settings.auth_mode == "r2p":
         from fitness import serve
@@ -77,7 +87,7 @@ def create_app() -> FastAPI:
         async def require_token(request: Request, call_next):
             # Preflight requests carry no credentials; CORS (added below, so it runs
             # first) answers them for allowed origins.
-            if request.url.path.startswith("/v1") and request.method != "OPTIONS":
+            if _route_path(request.scope).startswith("/v1") and request.method != "OPTIONS":
                 sent = request.headers.get("authorization", "").encode()
                 if not hmac.compare_digest(sent, expected):
                     return JSONResponse(
@@ -92,8 +102,10 @@ def create_app() -> FastAPI:
                     )
             return await call_next(request)
 
+    # R2P mode refuses to start with origins set (`fitness.serve`); this keeps an app
+    # built another way from answering cross-origin requests anyway.
     origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
-    if origins:
+    if origins and settings.auth_mode == "dev":
         # Named origins only, never "*": the API has no sign-in, so the list of pages
         # allowed to call it is the only thing between a random website and the data.
         app.add_middleware(

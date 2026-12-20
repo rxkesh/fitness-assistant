@@ -481,7 +481,8 @@ request identifies anyone.
   of this service from yielding R2P tokens. The cost is that the trust sits in the
   deployment (socket permissions), which the proposal makes R2P's job to set up.
 - The shared access token, TLS and CORS are for the other modes: R2P mode refuses
-  to start with the token or TLS set, so nobody believes they protect anything.
+  to start with any of them set, so nobody believes they protect anything. CORS
+  would also be wrong there: every page reaches the API through R2P's own name.
 - `FITNESS_ROOT_PATH` (`/apps/fitness`) prefixes the photo links the API returns.
   The Gateway strips the prefix before forwarding, so routes are unchanged.
 - Existing data moves with `python -m fitness.identity move dev:local-user r2p:<id>`.
@@ -496,6 +497,20 @@ request identifies anyone.
   people, and a third with no data, so multi-user no longer rests on each area's
   own privacy tests alone. It was checked against two planted leaks (a lookup
   ignoring the owner, a list counting everyone's meals); both failed it.
+- A second sweep covers references inside request bodies: a meal of someone
+  else's food, a plan of their recipe, a session of their template or program day.
+  It reads every `*_id` field from the request schemas, so a new one fails the
+  test until it is listed, and each must be refused (404 or 422) while the same
+  body naming one's own record is accepted. Checked against a planted leak (a
+  meal's food looked up without its owner).
+- The root path is set on the server (`uvicorn.run(root_path=...)` in
+  `fitness.serve`), not on FastAPI, whose `root_path` argument is deprecated.
+  uvicorn then puts the root path in front of every request's path, so the access
+  token check looks at the path with it taken off; the token test runs with and
+  without a root path. Started another way (`make dev`, the Dockerfile, which run
+  uvicorn directly), `FITNESS_ROOT_PATH` only prefixes the photo links.
+- `python -m fitness.identity move` lists the target's settings it replaces
+  (a default profile, notification settings), in a dry run as well.
 
 ## Running at boot
 
