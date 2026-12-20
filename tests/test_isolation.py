@@ -502,9 +502,11 @@ def test_the_assistant_never_reaches_anothers_records(app, client, model):
     from pydantic import ValidationError
     from sqlalchemy import select
 
+    import fitness.models  # noqa: F401  every table, for the snapshot
     from fitness.agent.tools import REGISTRY, ToolContext
     from fitness.errors import DomainError
     from fitness.identity.models import User
+    from fitness.infrastructure.database.base import Base
 
     alice, _ = seed(client, model)
     dave = TestClient(app, headers={"x-test-user": "dave"})
@@ -523,8 +525,12 @@ def test_the_assistant_never_reaches_anothers_records(app, client, model):
     assert not missing, f"tools that take a record's id: add them to TOOL_REFS: {missing}"
     assert set(TOOL_REFS) <= set(found), "TOOL_REFS lists a tool that takes no id"
 
-    mine = [p for m, p, params in api_routes(app) if m == "GET" and not params]
-    before = {p: client.get(p, params=QUERY.get(p, {})).content for p in mine}
+    def snapshot(db):
+        """Every row of every table, as this session sees it."""
+        return {
+            t.name: sorted(map(repr, db.execute(select(t)).all()))
+            for t in Base.metadata.sorted_tables
+        }
 
     def call(db, ctx, name, arguments):
         """Run the tool and undo whatever it did: (what it returned, or why it refused)."""
@@ -546,6 +552,7 @@ def test_the_assistant_never_reaches_anothers_records(app, client, model):
             session_id=uuid.UUID(own["session_id_agent"]),
             user_approved=True,
         )
+        before = snapshot(db)
         for name, calls in TOOL_REFS.items():
             for arguments in calls:
                 for ref in set(PLACEHOLDER.findall(json.dumps(arguments))):
@@ -559,9 +566,10 @@ def test_the_assistant_never_reaches_anothers_records(app, client, model):
                     # for the reference and nothing else.
                     outcome, said = call(db, ctx, name, placed(arguments, own))
                     assert outcome == "ok", (name, ref, said)
+        # Nothing here is ever committed, so other connections could not tell whether
+        # the savepoints rolled back; this session can: every call, refused or not,
+        # must have left no trace.
+        assert snapshot(db) == before, "a tool call was not rolled back"
         db.rollback()
     assert reached == {}, "Dave's assistant used one of Alice's records"
     assert shown == {}, "a tool showed Dave something of Alice's"
-
-    after = {p: client.get(p, params=QUERY.get(p, {})).content for p in mine}
-    assert after == before, "a tool call of Dave's changed Alice's records"
