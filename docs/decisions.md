@@ -503,6 +503,12 @@ request identifies anyone.
   test until it is listed, and each must be refused (404 or 422) while the same
   body naming one's own record is accepted. Checked against a planted leak (a
   meal's food looked up without its owner).
+- A third sweep does the same for the assistant: every tool whose arguments carry
+  a `*_id` is called directly, as one person, with another's id (16 tools, 22
+  references), and must refuse, while the same call with one's own id works. The
+  handler is called rather than a chat run, because it is what runs for both a
+  proposal's dry run and its execution. Checked against a planted leak (an
+  exercise looked up without its owner).
 - The root path is set on the server (`uvicorn.run(root_path=...)` in
   `fitness.serve`), not on FastAPI, whose `root_path` argument is deprecated.
   uvicorn then puts the root path in front of every request's path, so the access

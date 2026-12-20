@@ -9,10 +9,13 @@ route added later is covered too, or the sweep fails until it is:
 - Alice's records read the same afterwards: none of Bob's writes landed.
 - Dave, with records of his own, writes each one again pointing at one of hers
   (a meal of her food, a session of her template): each is refused.
+- Dave's assistant calls every tool that takes an id with one of hers: each is
+  refused, whether it reads or writes.
 """
 
 import json
 import re
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -428,3 +431,145 @@ def test_one_person_never_points_at_anothers_records(app, client, model):
 
     after = {p: client.get(p, params=QUERY.get(p, {})).content for p in mine}
     assert after == before, "a request of Dave's changed Alice's records"
+
+
+# Every agent tool whose arguments name a record, with arguments as {placeholders},
+# as for REFS. Tools run on the person's behalf, so each must refuse someone else's
+# record exactly as the HTTP routes do. The test checks this covers every `*_id`
+# argument of every tool.
+TOOL_REFS = {
+    "get_meal_plan": [{"plan_id": "{plan_id}"}],
+    "activate_meal_plan": [{"plan_id": "{plan_id}"}],
+    "log_planned_meal": [{"plan_id": "{plan_id}", "entry_id": "{entry_id}"}],
+    "make_shopping_list": [{"plan_id": "{plan_id}"}],
+    "save_recipe": [{"name": "r", "ingredients": [{"food_id": "{food_id}", "quantity_g": 50}]}],
+    "log_meal": [{"items": [{"food_id": "{food_id}", "quantity_g": 100}]}],
+    "update_goal": [{"goal_id": "{goal_id}", "title": "changed"}],
+    "withdraw_proposal": [{"action_id": "{action_id}"}],
+    "schedule_event": [
+        {"starts_at": LATER, "duration_min": 30, "template_id": "{template_id}"},
+        {"starts_at": EARLIER, "duration_min": 30, "program_day_id": "{program_day_id}"},
+    ],
+    "update_scheduled_event": [{"event_id": "{event_id}", "title": "changed"}],
+    "get_exercise_progress": [{"exercise_id": "{exercise_id}"}],
+    "get_workout_template": [{"template_id": "{template_id}"}],
+    "create_workout_template": [
+        {"name": "t", "exercises": [{"exercise_id": "{exercise_id}", "target_sets": 3}]}
+    ],
+    "create_training_program": [{"name": "p", "days": [{"template_id": "{template_id}"}]}],
+    "update_training_program": [
+        {"program_id": "{program_id}", "name": "changed"},
+        {"program_id": "{program_id}", "days": [{"template_id": "{template_id}"}]},
+    ],
+    "log_workout": [
+        {
+            "started_at": "2026-12-02T18:00:00Z",
+            "sets": [{"exercise_id": "{exercise_id}", "reps": 5, "weight_kg": 60}],
+        },
+        {"started_at": "2026-12-02T18:00:00Z", "template_id": "{template_id}"},
+        {"started_at": "2026-12-02T18:00:00Z", "program_day_id": "{program_day_id}"},
+    ],  # fmt: skip
+}
+
+
+def schema_references(schema) -> set[str]:
+    """The `*_id` fields of a JSON schema, through $refs, lists and unions."""
+    defs = schema.get("$defs", {})
+
+    def fields(part, seen=frozenset()):
+        if "$ref" in part:
+            name = part["$ref"].rsplit("/", 1)[-1]
+            return set() if name in seen else fields(defs[name], seen | {name})
+        found = set()
+        for key, value in part.get("properties", {}).items():
+            if key.endswith("_id") and key not in NOT_REFERENCES:
+                found.add(key)
+            found |= fields(value, seen)
+        for key in ("items", "additionalProperties"):
+            if isinstance(part.get(key), dict):
+                found |= fields(part[key], seen)
+        for key in ("anyOf", "allOf", "oneOf"):
+            for each in part.get(key, []):
+                found |= fields(each, seen)
+        return found
+
+    return fields(schema)
+
+
+def test_the_assistant_never_reaches_anothers_records(app, client, model):
+    """Each tool's handler is what really runs, for a proposal's dry run and for its
+    execution, so it is called directly here, as Dave, approved by him."""
+    from pydantic import ValidationError
+    from sqlalchemy import select
+
+    import fitness.models  # noqa: F401  every table, for the snapshot
+    from fitness.agent.tools import REGISTRY, ToolContext
+    from fitness.errors import DomainError
+    from fitness.identity.models import User
+    from fitness.infrastructure.database.base import Base
+
+    alice, _ = seed(client, model)
+    dave = TestClient(app, headers={"x-test-user": "dave"})
+    own, _ = seed(dave, model, who="dave", mark="dave-own-c41e")
+
+    found = {
+        name: refs
+        for name, t in REGISTRY.items()
+        if (refs := schema_references(t.args.model_json_schema()))
+    }
+    covered = {
+        name: {p for args in calls for p in PLACEHOLDER.findall(json.dumps(args))}
+        for name, calls in TOOL_REFS.items()
+    }
+    missing = {n: f - covered.get(n, set()) for n, f in found.items() if f - covered.get(n, set())}
+    assert not missing, f"tools that take a record's id: add them to TOOL_REFS: {missing}"
+    assert set(TOOL_REFS) <= set(found), "TOOL_REFS lists a tool that takes no id"
+
+    def snapshot(db):
+        """Every row of every table, as this session sees it."""
+        return {
+            t.name: sorted(map(repr, db.execute(select(t)).all()))
+            for t in Base.metadata.sorted_tables
+        }
+
+    def call(db, ctx, name, arguments):
+        """Run the tool and undo whatever it did: (what it returned, or why it refused)."""
+        tool = REGISTRY[name]
+        savepoint = db.begin_nested()
+        try:
+            return "ok", tool.handler(ctx, tool.args.model_validate(arguments))
+        except (DomainError, ValidationError) as refusal:
+            return "refused", str(refusal)
+        finally:
+            savepoint.rollback()
+
+    reached, shown = {}, {}
+    with get_sessionmaker()() as db:
+        dave_id = db.scalar(select(User.id).where(User.subject == "dave"))
+        ctx = ToolContext(
+            db=db,
+            user_id=dave_id,
+            session_id=uuid.UUID(own["session_id_agent"]),
+            user_approved=True,
+        )
+        before = snapshot(db)
+        for name, calls in TOOL_REFS.items():
+            for arguments in calls:
+                for ref in set(PLACEHOLDER.findall(json.dumps(arguments))):
+                    # Only this one id is Alice's; everything else is Dave's own.
+                    outcome, said = call(db, ctx, name, placed(arguments, {**own, ref: alice[ref]}))
+                    if outcome != "refused":
+                        reached[name, ref] = str(said)[:200]
+                    if MARK in json.dumps(said, default=str):
+                        shown[name, ref] = str(said)[:300]
+                    # With Dave's own record the same call works, so the refusal was
+                    # for the reference and nothing else.
+                    outcome, said = call(db, ctx, name, placed(arguments, own))
+                    assert outcome == "ok", (name, ref, said)
+        # Nothing here is ever committed, so other connections could not tell whether
+        # the savepoints rolled back; this session can: every call, refused or not,
+        # must have left no trace.
+        assert snapshot(db) == before, "a tool call was not rolled back"
+        db.rollback()
+    assert reached == {}, "Dave's assistant used one of Alice's records"
+    assert shown == {}, "a tool showed Dave something of Alice's"
