@@ -12,10 +12,10 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://fitness@127.0.0.1:54329/fitness"
 
     # "dev": every request is the single seeded local user. Only safe on loopback.
-    # "r2p": behind the R2P Gateway, which signs people in and names them in the
-    # X-R2P-User-Id header. Served only on a unix socket the R2P edge alone may open
-    # (`socket_path` below, or `python -m fitness.serve --uds PATH`); a request over
-    # TCP is refused.
+    # "r2p": behind the R2P Gateway, which signs people in and names them in its
+    # X-R2P-* headers (records are kept under X-R2P-User-Id). Served only on a unix
+    # socket the R2P edge alone may open (`socket_path` below, or
+    # `python -m fitness.serve --uds PATH`); a request over TCP is refused.
     auth_mode: Literal["dev", "r2p"] = "dev"
 
     # R2P mode: the unix socket to serve on. Behind R2P it is

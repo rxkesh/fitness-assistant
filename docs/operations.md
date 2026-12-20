@@ -79,7 +79,9 @@ in r2p-engine). R2P's own steps are its `docs/deployment/gpu-apps.md` §7.1.
    uv run python -m fitness.identity move dev:local-user r2p:<your id> --dry-run
    uv run python -m fitness.identity move dev:local-user r2p:<your id>
    ```
-5. **Settings.** In `.env`: `FITNESS_AUTH_MODE=r2p`,
+5. **Settings.** Keep a copy for going back: `cp -p .env .dev/env.before-r2p`
+   (`.dev/` is not tracked, and `-p` keeps the file's mode 600). Then in `.env`:
+   `FITNESS_AUTH_MODE=r2p`,
    `FITNESS_ROOT_PATH=/apps/fitness`,
    `FITNESS_SOCKET_PATH=/run/r2p-svc/fitness/http.sock`, and remove
    `FITNESS_API_TOKEN`, `FITNESS_TLS_CERT_FILE`, `FITNESS_TLS_KEY_FILE` and
@@ -88,6 +90,7 @@ in r2p-engine). R2P's own steps are its `docs/deployment/gpu-apps.md` §7.1.
    ```bash
    systemctl --user start fitness-api
    stat -c '%a %G' /run/r2p-svc/fitness/http.sock    # 660 www-data
+   sudo -u nobody curl -s --unix-socket /run/r2p-svc/fitness/http.sock http://x/healthz  # must fail
    ```
 7. **R2P's edge and Pi** (§7.1 steps 4–6 there), then from a phone with a token
    from the app's device sign-in: `GET https://<r2p host>/apps/fitness/healthz`
@@ -95,8 +98,11 @@ in r2p-engine). R2P's own steps are its `docs/deployment/gpu-apps.md` §7.1.
 8. **Close the old way in:** the firewall rule for port 8000, and the shared token
    in the clients.
 
-**Going back:** stop the service, restore `.env`, move the data back
-(`move r2p:<your id> dev:local-user`), start it.
+**Going back:** stop the service, restore `.env` (`cp -p .dev/env.before-r2p .env`),
+move the data back (`uv run python -m fitness.identity move r2p:<your id>
+dev:local-user`, dry run first), and start it. If step 8 is done, open port 8000
+again and give the clients the shared token. The dump from step 3 is the last
+resort: it holds everything as it was before the move.
 
 **What stays as it is:** the database (still this repository's PostgreSQL), and
 inference, which still uses your own R2P token from `.env` until R2P can act on a

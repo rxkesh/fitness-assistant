@@ -98,16 +98,17 @@ for the backend to run behind the household's R2P engine as an app:
   token bound to that app, and sends it as `Authorization: Bearer <token>`. The R2P
   Gateway checks it and tells the backend who the person is; the backend never sees
   the token.
-- **Signing in** is R2P's device flow (R2P API guide §4.2): `POST /auth/device`
-  with `{"client_name": "<device name>", "app_id": "fitness"}`, show the
-  `user_code` and open `verification_uri_complete` in the system browser, then
-  poll `POST /auth/device/token` every `interval` seconds until it returns the
+- **Signing in** is R2P's device flow (R2P API guide §4.1, with §4.3's `app_id`):
+  `POST /auth/device` with `{"client_name": "<device name>", "app_id": "fitness"}`,
+  show the `user_code` and open `verification_uri_complete` in the system browser,
+  then poll `POST /auth/device/token` every `interval` seconds until it returns the
   token. Keep `device_code` and the token out of logs; store the token in the
   platform's keychain.
 - **Errors from R2P itself** use R2P's error shape, not this API's: `401
   authentication_required` (signed out: sign in again), `403 permission_denied`
-  (a token not bound to fitness), `413 request_too_large`, `503 app_unavailable`
-  (the backend is not running), `504 app_timeout`. Everything else is this API's.
+  (a token not bound to fitness), `413 request_too_large`, `429 rate_limited`
+  (wait `Retry-After` or a few seconds), `503 app_unavailable` (the backend is not
+  running), `504 app_timeout`. Everything else is this API's.
 - Uploads up to 64 MiB and streamed agent replies pass through R2P (a stream is cut
   after an hour). `/docs` and `/openapi.json` are not served through R2P.
 - Paths never end in a slash: `/v1/goals/` is `404`, in every mode, not a redirect
