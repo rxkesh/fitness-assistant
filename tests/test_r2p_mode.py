@@ -146,6 +146,16 @@ def test_the_shared_access_token_is_not_used(r2p):
     assert r2p(ANN).get("/v1/profile").status_code == 200
 
 
+def test_the_api_never_redirects(r2p):
+    """R2P passes a Location only when it points inside /apps/fitness/, and a
+    trailing-slash redirect would carry an absolute URL: a stray slash is a 404."""
+    ann = r2p(ANN, follow_redirects=False, root_path="/apps/fitness")
+    for path in ("/apps/fitness/v1/goals/", "/apps/fitness/v1/profile/"):
+        answer = ann.get(path)
+        assert answer.status_code == 404 and "location" not in answer.headers
+    assert ann.get("/apps/fitness/v1/goals").status_code == 200
+
+
 def test_requests_over_tcp_are_refused(r2p):
     """Over TCP, anyone could send the header: only the socket is trusted."""
     over_tcp = TestClient(r2p.api, headers=gateway(ANN))

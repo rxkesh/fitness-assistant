@@ -526,6 +526,9 @@ request identifies anyone.
   - The socket path can come from `FITNESS_SOCKET_PATH`, so the boot service
     switches modes by `.env` alone; `--uds` still overrides it. Switching over is
     in `docs/operations.md`.
+  - No trailing-slash redirects (`redirect_slashes=False`): Starlette's carries an
+    absolute URL, and R2P passes a `Location` only inside `/apps/fitness/`, so a
+    client would get a redirect with no address. A stray slash is a 404 instead.
   - The rest of fitness's serve helper (start-up checks, the schema check, exit
     status 3) stays its own rather than `r2p_app.serve`: it was the source of that
     helper and does more.

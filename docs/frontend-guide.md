@@ -110,6 +110,8 @@ for the backend to run behind the household's R2P engine as an app:
   (the backend is not running), `504 app_timeout`. Everything else is this API's.
 - Uploads up to 64 MiB and streamed agent replies pass through R2P (a stream is cut
   after an hour). `/docs` and `/openapi.json` are not served through R2P.
+- Paths never end in a slash: `/v1/goals/` is `404`, in every mode, not a redirect
+  (R2P would drop a redirect's address).
 - Built: the backend side (`auth_mode = "r2p"`) and R2P's side (API 0.35.0). Not
   switched on yet; until it is, use the shared token above.
 - Links the API returns (meal photos) are paths from the server's root, and include
