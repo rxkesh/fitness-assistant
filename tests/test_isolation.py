@@ -390,10 +390,22 @@ def placed(body, values: dict[str, str]):
     return json.loads(text)
 
 
-def test_one_person_never_points_at_anothers_records(app, client, model):
+class _StoppedClock(datetime):
+    """`datetime` whose now() never moves. The assistant's context reports the time
+    to the minute; a run that crossed a minute would differ before and after."""
+
+    at = datetime.now(UTC).replace(second=0, microsecond=0)
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls.at.astimezone(tz) if tz else cls.at.replace(tzinfo=None)
+
+
+def test_one_person_never_points_at_anothers_records(app, client, model, monkeypatch):
     """A record of one's own that names someone else's food, recipe, exercise,
     template or program day is refused: it would show their record's name and
     numbers inside one's own meal, plan or session."""
+    monkeypatch.setattr("fitness.agent.context.datetime", _StoppedClock)
     alice, _ = seed(client, model)
     dave = TestClient(app, headers={"x-test-user": "dave"})
     own, _ = seed(dave, model, who="dave", mark="dave-own-c41e")
