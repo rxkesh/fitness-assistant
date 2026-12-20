@@ -398,7 +398,8 @@ class _StoppedClock(datetime):
 
     @classmethod
     def now(cls, tz=None):
-        return cls.at.astimezone(tz) if tz else cls.at.replace(tzinfo=None)
+        # Naive now() is local wall time, as with the real one.
+        return cls.at.astimezone(tz) if tz is not None else cls.at.astimezone().replace(tzinfo=None)
 
 
 def test_one_person_never_points_at_anothers_records(app, client, model, monkeypatch):
