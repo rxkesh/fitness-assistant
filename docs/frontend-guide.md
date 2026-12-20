@@ -98,9 +98,20 @@ for the backend to run behind the household's R2P engine as an app:
   token bound to that app, and sends it as `Authorization: Bearer <token>`. The R2P
   Gateway checks it and tells the backend who the person is; the backend never sees
   the token.
-- Built so far: the backend side (`auth_mode = "r2p"`). Not built: the R2P side
-  (app tokens reaching `/apps/fitness`, streaming and large uploads through its
-  proxy). Until then, use the shared token above.
+- **Signing in** is R2P's device flow (R2P API guide §4.2): `POST /auth/device`
+  with `{"client_name": "<device name>", "app_id": "fitness"}`, show the
+  `user_code` and open `verification_uri_complete` in the system browser, then
+  poll `POST /auth/device/token` every `interval` seconds until it returns the
+  token. Keep `device_code` and the token out of logs; store the token in the
+  platform's keychain.
+- **Errors from R2P itself** use R2P's error shape, not this API's: `401
+  authentication_required` (signed out: sign in again), `403 permission_denied`
+  (a token not bound to fitness), `413 request_too_large`, `503 app_unavailable`
+  (the backend is not running), `504 app_timeout`. Everything else is this API's.
+- Uploads up to 64 MiB and streamed agent replies pass through R2P (a stream is cut
+  after an hour). `/docs` and `/openapi.json` are not served through R2P.
+- Built: the backend side (`auth_mode = "r2p"`) and R2P's side (API 0.35.0). Not
+  switched on yet; until it is, use the shared token above.
 - Links the API returns (meal photos) are paths from the server's root, and include
   `/apps/fitness` behind R2P. Resolve them against the server's origin, not
   against the base URL.
@@ -331,9 +342,10 @@ edges.
 - A scheduled event is a plan. Logging a workout marks its event `completed`
   automatically; a past planned event shows `missed: true` and nothing is recorded.
   Do not offer "mark as done" on an event: offer "log this workout".
-- `GET /v1/calendar.ics` needs the access token when one is set, so calendar apps
-  (which cannot send headers) cannot subscribe to it in that mode. Do not build a
-  "subscribe" button yet.
+- `GET /v1/calendar.ics` needs the access token when one is set, and behind R2P an
+  app token, so calendar apps (which cannot send headers) cannot subscribe to it.
+  Do not build a "subscribe" button: events will be written to the person's own
+  calendar through R2P instead.
 
 ### Recovery and coaching
 

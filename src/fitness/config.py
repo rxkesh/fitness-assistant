@@ -14,8 +14,15 @@ class Settings(BaseSettings):
     # "dev": every request is the single seeded local user. Only safe on loopback.
     # "r2p": behind the R2P Gateway, which signs people in and names them in the
     # X-R2P-User-Id header. Served only on a unix socket the R2P edge alone may open
-    # (`python -m fitness.serve --uds PATH`); a request over TCP is refused.
+    # (`socket_path` below, or `python -m fitness.serve --uds PATH`); a request over
+    # TCP is refused.
     auth_mode: Literal["dev", "r2p"] = "dev"
+
+    # R2P mode: the unix socket to serve on. Behind R2P it is
+    # /run/r2p-svc/fitness/http.sock, whose folder R2P makes (`scripts.site service`).
+    # `--uds` overrides it. Set in .env, the boot service needs no other change to
+    # switch modes.
+    socket_path: str | None = None
 
     # The path the API is served under, for the links it returns. Behind R2P:
     # "/apps/fitness" (the Gateway strips it before forwarding). Empty: the root.

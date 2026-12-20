@@ -6,8 +6,9 @@ Two ways, chosen by FITNESS_AUTH_MODE:
   unless --port) and refuses to start without an access token, because whoever
   reaches the API is the user. Serves HTTPS when FITNESS_TLS_CERT_FILE and
   FITNESS_TLS_KEY_FILE are set, and warns when it falls back to plain HTTP.
-- r2p: behind the R2P Gateway. Listens only on the unix socket given by --uds,
-  which only its owner and group may open; the R2P edge forwards people to it.
+- r2p: behind the R2P Gateway. Listens only on the unix socket given by
+  FITNESS_SOCKET_PATH (or --uds), which only its owner and group may open; the R2P
+  edge forwards people to it. Behind R2P: /run/r2p-svc/fitness/http.sock.
 """
 
 import argparse
@@ -56,7 +57,9 @@ def check(settings, uds: str | None = None) -> list[str]:
         return _check_r2p(settings, uds)
     problems = []
     if uds:
-        problems.append("--uds is for R2P mode (FITNESS_AUTH_MODE=r2p).")
+        problems.append(
+            "A unix socket (--uds, FITNESS_SOCKET_PATH) is for R2P mode (FITNESS_AUTH_MODE=r2p)."
+        )
     if not settings.api_token or len(settings.api_token) < MIN_TOKEN_CHARS:
         problems.append(f"Set FITNESS_API_TOKEN in .env (at least {MIN_TOKEN_CHARS} characters).")
     cert, key = settings.tls_cert_file, settings.tls_key_file
@@ -74,7 +77,8 @@ def _check_r2p(settings, uds: str | None) -> list[str]:
     problems = []
     if not uds:
         problems.append(
-            "R2P mode listens only on a unix socket that the R2P edge may open: pass --uds PATH."
+            "R2P mode listens only on a unix socket that the R2P edge may open: set "
+            "FITNESS_SOCKET_PATH or pass --uds PATH."
         )
     elif not os.path.isdir(os.path.dirname(os.path.abspath(uds))):
         problems.append(f"The socket's folder does not exist: {os.path.dirname(uds) or '.'}")
@@ -163,7 +167,8 @@ def main() -> None:
     args = parser.parse_args()
 
     settings = get_settings()
-    problems = check(settings, args.uds)
+    uds = args.uds or settings.socket_path
+    problems = check(settings, uds)
     if not problems and (schema := schema_problem()):
         problems.append(schema)
     if problems:
@@ -174,14 +179,14 @@ def main() -> None:
     if settings.auth_mode == "r2p":
         # A socket left by a server that stopped uncleanly (check() made sure nothing
         # answers on it) would block the bind.
-        if os.path.exists(args.uds):
-            os.unlink(args.uds)
-        listener = bind_socket(args.uds)
+        if os.path.exists(uds):
+            os.unlink(uds)
+        listener = bind_socket(uds)
         # Recorded on the imported module: run with `python -m`, this file is
         # `__main__`, a separate copy from the `fitness.serve` the app reads.
         import fitness.serve
 
-        fitness.serve.listening = args.uds
+        fitness.serve.listening = uds
         # Uvicorn stops on SIGTERM, then raises it again, which would end the process
         # before the `finally` below removes the socket. Exit normally instead.
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
@@ -196,8 +201,8 @@ def main() -> None:
             )
         finally:
             listener.close()
-            if os.path.exists(args.uds):
-                os.unlink(args.uds)
+            if os.path.exists(uds):
+                os.unlink(uds)
         return
 
     if not settings.tls_cert_file:
