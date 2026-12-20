@@ -1,3 +1,4 @@
+import pytest
 from alembic import command
 from alembic.config import Config
 
@@ -47,7 +48,10 @@ def test_other_origins_are_refused_unless_named(app, monkeypatch):
         get_settings.cache_clear()
 
 
-def test_access_token_guards_the_api_when_set(monkeypatch):
+@pytest.mark.parametrize("root", ["", "/apps/fitness"])
+def test_access_token_guards_the_api_when_set(monkeypatch, root):
+    """With a root path, uvicorn sends `/apps/fitness/v1/...` with `root_path` set;
+    the token must be asked for all the same."""
     from fastapi.testclient import TestClient
 
     from fitness.app import create_app
@@ -57,19 +61,20 @@ def test_access_token_guards_the_api_when_set(monkeypatch):
     monkeypatch.setenv("FITNESS_CORS_ORIGINS", "http://localhost:5173")
     get_settings.cache_clear()
     try:
-        c = TestClient(create_app())
-        assert c.get("/healthz").status_code == 200
-        r = c.get("/v1/profile")
+        c = TestClient(create_app(), root_path=root)
+        assert c.get(root + "/healthz").status_code == 200
+        r = c.get(root + "/v1/profile")
         assert r.status_code == 401 and r.json()["error"]["code"] == "unauthorized"
-        assert c.get("/v1/profile", headers={"Authorization": "Bearer wrong"}).status_code == 401
-        assert c.get("/v1/calendar.ics").status_code == 401
+        wrong = {"Authorization": "Bearer wrong"}
+        assert c.get(root + "/v1/profile", headers=wrong).status_code == 401
+        assert c.get(root + "/v1/calendar.ics").status_code == 401
         ok = {"Authorization": "Bearer " + "t" * 40}
-        assert c.get("/v1/profile", headers=ok).status_code == 200
+        assert c.get(root + "/v1/profile", headers=ok).status_code == 200
         # A browser's preflight has no token and must still be answered.
         ask = {"Origin": "http://localhost:5173", "Access-Control-Request-Method": "GET"}
-        assert c.options("/v1/profile", headers=ask).status_code == 200
+        assert c.options(root + "/v1/profile", headers=ask).status_code == 200
         # The refusal itself is readable by the allowed page.
-        r = c.get("/v1/profile", headers={"Origin": "http://localhost:5173"})
+        r = c.get(root + "/v1/profile", headers={"Origin": "http://localhost:5173"})
         assert r.status_code == 401
         assert r.headers["access-control-allow-origin"] == "http://localhost:5173"
     finally:

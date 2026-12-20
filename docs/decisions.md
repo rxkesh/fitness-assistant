@@ -505,6 +505,10 @@ request identifies anyone.
   meal's food looked up without its owner).
 - The root path is set on the server (`uvicorn.run(root_path=...)` in
   `fitness.serve`), not on FastAPI, whose `root_path` argument is deprecated.
+  uvicorn then puts the root path in front of every request's path, so the access
+  token check looks at the path with it taken off; the token test runs with and
+  without a root path. Started another way (`make dev`, the Dockerfile, which run
+  uvicorn directly), `FITNESS_ROOT_PATH` only prefixes the photo links.
 - `python -m fitness.identity move` lists the target's settings it replaces
   (a default profile, notification settings), in a dry run as well.
 
