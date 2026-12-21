@@ -23,9 +23,16 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from fitness.app import create_app
+from fitness.config import Settings
 from fitness.identity.provider import Identity, get_identity_provider
 from fitness.infrastructure.database.base import Base
 from fitness.infrastructure.database.session import get_engine
+
+# Tests never read the checkout's .env: it holds the live service's settings (on
+# this host, R2P mode on a socket), which tests must neither depend on nor reach.
+# Only the environment above, and each test's own overrides, apply. Nothing builds
+# settings at import time, so this is in place before the first get_settings().
+Settings.model_config["env_file"] = None
 
 
 class HeaderIdentityProvider:
