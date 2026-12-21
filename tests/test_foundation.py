@@ -124,3 +124,13 @@ def test_the_server_says_when_the_database_is_down(monkeypatch):
     finally:
         monkeypatch.undo()
         get_settings.cache_clear()
+
+
+def test_tests_never_read_the_checkouts_env(tmp_path, monkeypatch):
+    """The live service's .env (R2P mode on this host) must not reach the tests."""
+    from fitness.config import Settings
+
+    (tmp_path / ".env").write_text("FITNESS_AUTH_MODE=r2p\nFITNESS_ROOT_PATH=/apps/fitness\n")
+    monkeypatch.chdir(tmp_path)
+    settings = Settings()
+    assert (settings.auth_mode, settings.root_path) == ("dev", "")
