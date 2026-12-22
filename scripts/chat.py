@@ -20,7 +20,7 @@ def main() -> None:
     parser.add_argument("--url", default=default_api_url())
     args = parser.parse_args()
     api = httpx.Client(
-        base_url=args.url, timeout=660, headers=client_headers(), verify=client_verify()
+        base_url=args.url, timeout=660, headers=client_headers(args.url), verify=client_verify()
     )
 
     session = api.post("/v1/agent/sessions", json={"workflow": args.workflow})

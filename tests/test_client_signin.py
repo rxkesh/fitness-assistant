@@ -2,13 +2,18 @@
 
 import json
 import os
+import runpy
 import stat
+import sys
+from pathlib import Path
 
 import httpx
 import pytest
 
 from fitness.client_signin import SignInError, gateway_origin, save_token, sign_in
 from fitness.config import client_headers, client_verify, default_api_url, get_settings
+
+SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 
 GRANT = {
     "device_code": "dc-secret",
@@ -104,7 +109,7 @@ def settings(monkeypatch, tmp_path):
 def test_scripts_use_the_shared_token_in_dev_mode(settings):
     settings(API_TOKEN="shared-1")
     assert default_api_url() == "http://127.0.0.1:8000"
-    assert client_headers() == {"Authorization": "Bearer shared-1"}
+    assert client_headers(default_api_url()) == {"Authorization": "Bearer shared-1"}
 
 
 def test_scripts_reach_r2p_with_the_signed_in_token(settings):
@@ -113,10 +118,10 @@ def test_scripts_reach_r2p_with_the_signed_in_token(settings):
         CLIENT_URL="https://r2p-shamu.local/apps/fitness/",
         CLIENT_CA_FILE="/etc/r2p-browser-root.pem",
     )
-    assert client_headers() == {}, "not signed in yet: no token"
+    assert client_headers(default_api_url()) == {}, "not signed in yet: no token"
     token_file.write_text("tok-1\n")
     assert default_api_url() == "https://r2p-shamu.local/apps/fitness"
-    assert client_headers() == {"Authorization": "Bearer tok-1"}
+    assert client_headers(default_api_url()) == {"Authorization": "Bearer tok-1"}
     assert client_verify() == "/etc/r2p-browser-root.pem"
 
 
@@ -124,6 +129,56 @@ def test_scripts_say_what_to_set_when_r2p_has_no_client_url(settings):
     settings(AUTH_MODE="r2p")
     with pytest.raises(SystemExit, match="FITNESS_CLIENT_URL"):
         default_api_url()
+
+
+def test_the_r2p_token_never_goes_over_plain_http(settings):
+    token_file = settings(AUTH_MODE="r2p", CLIENT_URL="https://r2p-shamu.local/apps/fitness")
+    token_file.write_text("tok-1\n")
+    with pytest.raises(SystemExit, match="plain http"):
+        client_headers("http://r2p-shamu.local/apps/fitness")  # e.g. from --url
+
+
+def test_an_http_client_url_is_refused(settings):
+    settings(AUTH_MODE="r2p", CLIENT_URL="http://r2p-shamu.local/apps/fitness")
+    with pytest.raises(SystemExit, match="must be https"):
+        default_api_url()
+    settings(AUTH_MODE="r2p", CLIENT_URL="HTTP://r2p-shamu.local/apps/fitness")
+    with pytest.raises(SystemExit, match="must be https"):
+        default_api_url()
+
+
+def test_the_scheme_check_ignores_case_and_never_shows_the_token(settings):
+    token_file = settings(AUTH_MODE="r2p", CLIENT_URL="https://r2p-shamu.local/apps/fitness")
+    token_file.write_text("tok-secret\n")
+    with pytest.raises(SystemExit) as refused:
+        client_headers("HTTP://r2p-shamu.local/apps/fitness")
+    assert "tok-secret" not in str(refused.value)
+    assert client_headers("HTTPS://r2p-shamu.local/apps/fitness") == {
+        "Authorization": "Bearer tok-secret"
+    }
+
+
+@pytest.mark.parametrize("script", ["chat.py", "meal.py", "plan.py"])
+def test_each_script_checks_the_url_it_will_use(settings, monkeypatch, script):
+    token_file = settings(AUTH_MODE="r2p", CLIENT_URL="https://r2p-shamu.local/apps/fitness")
+    token_file.write_text("tok-1\n")
+    monkeypatch.setattr(httpx, "Client", lambda **_: pytest.fail("no client before the check"))
+    monkeypatch.setattr(sys, "argv", [script, "a note", "--url", "http://r2p-shamu.local/x"])
+    with pytest.raises(SystemExit, match="plain http: http://r2p-shamu.local/x"):
+        runpy.run_path(str(SCRIPTS / script), run_name="__main__")
+
+
+def test_dev_mode_never_sends_a_saved_token_over_plain_http(settings):
+    token_file = settings(AUTH_MODE="dev")  # no shared token: the saved one is used
+    token_file.write_text("tok-1\n")
+    with pytest.raises(SystemExit, match="plain http"):
+        client_headers(default_api_url())
+
+
+def test_dev_mode_sends_the_shared_token_over_http_beside_a_saved_token(settings):
+    token_file = settings(API_TOKEN="shared-1")
+    token_file.write_text("tok-1\n")
+    assert client_headers(default_api_url()) == {"Authorization": "Bearer shared-1"}
 
 
 def test_the_scripts_paths_stay_under_the_apps_prefix():
@@ -138,9 +193,9 @@ def test_r2p_mode_never_sends_the_shared_token(settings):
     token_file = settings(
         AUTH_MODE="r2p", API_TOKEN="shared-1", CLIENT_URL="https://r2p-shamu.local/apps/fitness"
     )
-    assert client_headers() == {}, "the shared token is not for the Gateway"
+    assert client_headers(default_api_url()) == {}, "the shared token is not for the Gateway"
     token_file.write_text("tok-1\n")
-    assert client_headers() == {"Authorization": "Bearer tok-1"}
+    assert client_headers(default_api_url()) == {"Authorization": "Bearer tok-1"}
 
 
 def test_sign_in_waits_while_r2p_is_busy_or_asks_it_to_slow_down():
