@@ -2,13 +2,18 @@
 
 import json
 import os
+import runpy
 import stat
+import sys
+from pathlib import Path
 
 import httpx
 import pytest
 
 from fitness.client_signin import SignInError, gateway_origin, save_token, sign_in
 from fitness.config import client_headers, client_verify, default_api_url, get_settings
+
+SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 
 GRANT = {
     "device_code": "dc-secret",
@@ -137,6 +142,43 @@ def test_an_http_client_url_is_refused(settings):
     settings(AUTH_MODE="r2p", CLIENT_URL="http://r2p-shamu.local/apps/fitness")
     with pytest.raises(SystemExit, match="must be https"):
         default_api_url()
+    settings(AUTH_MODE="r2p", CLIENT_URL="HTTP://r2p-shamu.local/apps/fitness")
+    with pytest.raises(SystemExit, match="must be https"):
+        default_api_url()
+
+
+def test_the_scheme_check_ignores_case_and_never_shows_the_token(settings):
+    token_file = settings(AUTH_MODE="r2p", CLIENT_URL="https://r2p-shamu.local/apps/fitness")
+    token_file.write_text("tok-secret\n")
+    with pytest.raises(SystemExit) as refused:
+        client_headers("HTTP://r2p-shamu.local/apps/fitness")
+    assert "tok-secret" not in str(refused.value)
+    assert client_headers("HTTPS://r2p-shamu.local/apps/fitness") == {
+        "Authorization": "Bearer tok-secret"
+    }
+
+
+@pytest.mark.parametrize("script", ["chat.py", "meal.py", "plan.py"])
+def test_each_script_checks_the_url_it_will_use(settings, monkeypatch, script):
+    token_file = settings(AUTH_MODE="r2p", CLIENT_URL="https://r2p-shamu.local/apps/fitness")
+    token_file.write_text("tok-1\n")
+    monkeypatch.setattr(httpx, "Client", lambda **_: pytest.fail("no client before the check"))
+    monkeypatch.setattr(sys, "argv", [script, "a note", "--url", "http://r2p-shamu.local/x"])
+    with pytest.raises(SystemExit, match="plain http: http://r2p-shamu.local/x"):
+        runpy.run_path(str(SCRIPTS / script), run_name="__main__")
+
+
+def test_dev_mode_never_sends_a_saved_token_over_plain_http(settings):
+    token_file = settings(AUTH_MODE="dev")  # no shared token: the saved one is used
+    token_file.write_text("tok-1\n")
+    with pytest.raises(SystemExit, match="plain http"):
+        client_headers(default_api_url())
+
+
+def test_dev_mode_sends_the_shared_token_over_http_beside_a_saved_token(settings):
+    token_file = settings(API_TOKEN="shared-1")
+    token_file.write_text("tok-1\n")
+    assert client_headers(default_api_url()) == {"Authorization": "Bearer shared-1"}
 
 
 def test_the_scripts_paths_stay_under_the_apps_prefix():

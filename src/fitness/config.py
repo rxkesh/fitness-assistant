@@ -79,7 +79,7 @@ class Settings(BaseSettings):
     client_url: str | None = None
     # A token for the bundled scripts, bound to the fitness app, written by
     # scripts/signin.py (mode 600; .dev/ is not tracked). Used in R2P mode, or in dev
-    # mode when api_token is unset.
+    # mode when api_token is unset; either way, sent over https only.
     client_token_file: str = ".dev/client-token"
     # Root the bundled scripts trust for `client_url`'s certificate, when it is not in
     # the system store: behind R2P, its browser root. Unset: tls_ca_file, then the store.
