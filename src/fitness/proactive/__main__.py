@@ -10,7 +10,7 @@ from fitness.proactive import service
 
 def main() -> None:
     with get_sessionmaker()() as db:
-        created = service.run_all(db, get_background_inference_provider())
+        created = service.run_all(db, get_background_inference_provider)
     print(f"{created} new notice(s)")
 
 

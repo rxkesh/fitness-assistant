@@ -300,6 +300,17 @@ def test_running_now_and_for_everyone(client, bob, today):
     assert [n["kind"] for n in inbox(client)].count("weigh_in_nudge") == 1
 
 
+def test_everyones_checks_ask_for_that_persons_own_model(client, bob):
+    """Behind R2P each person's model calls are theirs (R2P ADR 0016), so the run asks
+    for a provider per person, never one for everybody."""
+    client.get("/v1/profile")
+    bob.get("/v1/profile")
+    asked = []
+    with get_sessionmaker()() as db:
+        service.run_all(db, lambda user: asked.append(user.subject))
+    assert sorted(asked) == ["alice", "bob"]
+
+
 def test_one_failing_check_does_not_lose_the_others(client, today, monkeypatch):
     from fitness.proactive import checks
 

@@ -49,17 +49,14 @@ class OpenAICompatibleProvider:
         max_output_tokens: int | None = None,
         think: bool | None = None,
     ) -> AssistantTurn:
-        body: dict = {"model": model or self._model, "messages": [_wire(m) for m in messages]}
-        limit = max_output_tokens or self._max_output_tokens
-        if limit:
-            body["max_tokens"] = limit
-        if tools:
-            body["tools"] = [{"type": "function", "function": t} for t in tools]
-            if require_tool:
-                body["tool_choice"] = "required"
-        if think is not None:
-            # llama.cpp and vLLM pass this to the chat template; others ignore it.
-            body["chat_template_kwargs"] = {"enable_thinking": think}
+        body = request_body(
+            model or self._model,
+            messages,
+            tools,
+            require_tool,
+            max_output_tokens or self._max_output_tokens,
+            think,
+        )
         headers = dict(self._headers)
         if conversation_id:
             headers["X-R2P-Context"] = conversation_id  # ignored by other servers
@@ -79,40 +76,69 @@ class OpenAICompatibleProvider:
             )
         try:
             data = r.json()
-            message = data["choices"][0]["message"]
-        except (ValueError, KeyError, IndexError, TypeError) as e:
+        except ValueError as e:
             raise ProviderUnavailableError("inference endpoint returned a malformed reply") from e
-
-        calls = []
-        for i, call in enumerate(message.get("tool_calls") or []):
-            fn = call.get("function") or {}
-            raw = fn.get("arguments")
-            try:
-                parsed = json.loads(raw) if isinstance(raw, str) else raw
-            except ValueError:
-                parsed = None
-            calls.append(
-                ToolCall(
-                    id=call.get("id") or f"call_{i}",
-                    name=fn.get("name") or "",
-                    arguments=parsed if isinstance(parsed, dict) else None,
-                    raw_arguments=raw if isinstance(raw, str) else json.dumps(raw),
-                )
-            )
-        usage = data.get("usage") or {}
-        return AssistantTurn(
-            content=message.get("content"),
-            tool_calls=calls,
-            model=data.get("model"),
-            input_tokens=usage.get("prompt_tokens"),
-            output_tokens=usage.get("completion_tokens"),
-        )
+        return parse_reply(data)
 
     def _post(self, body: dict, headers: dict) -> httpx.Response:
         try:
             return self._client.post(self._url, json=body, headers=headers)
         except httpx.HTTPError as e:
             raise ProviderUnavailableError(f"inference endpoint unreachable: {e}") from e
+
+
+def request_body(
+    model: str,
+    messages: list[dict],
+    tools: list[dict],
+    require_tool: bool,
+    max_output_tokens: int | None,
+    think: bool | None,
+) -> dict:
+    """The OpenAI chat body for one call (no `stream`)."""
+    body: dict = {"model": model, "messages": [_wire(m) for m in messages]}
+    if max_output_tokens:
+        body["max_tokens"] = max_output_tokens
+    if tools:
+        body["tools"] = [{"type": "function", "function": t} for t in tools]
+        if require_tool:
+            body["tool_choice"] = "required"
+    if think is not None:
+        # llama.cpp and vLLM pass this to the chat template; others ignore it.
+        body["chat_template_kwargs"] = {"enable_thinking": think}
+    return body
+
+
+def parse_reply(data: dict) -> AssistantTurn:
+    """An OpenAI chat completion as the runtime's AssistantTurn."""
+    try:
+        message = data["choices"][0]["message"]
+    except (KeyError, IndexError, TypeError) as e:
+        raise ProviderUnavailableError("inference endpoint returned a malformed reply") from e
+    calls = []
+    for i, call in enumerate(message.get("tool_calls") or []):
+        fn = call.get("function") or {}
+        raw = fn.get("arguments")
+        try:
+            parsed = json.loads(raw) if isinstance(raw, str) else raw
+        except ValueError:
+            parsed = None
+        calls.append(
+            ToolCall(
+                id=call.get("id") or f"call_{i}",
+                name=fn.get("name") or "",
+                arguments=parsed if isinstance(parsed, dict) else None,
+                raw_arguments=raw if isinstance(raw, str) else json.dumps(raw),
+            )
+        )
+    usage = data.get("usage") or {}
+    return AssistantTurn(
+        content=message.get("content"),
+        tool_calls=calls,
+        model=data.get("model"),
+        input_tokens=usage.get("prompt_tokens"),
+        output_tokens=usage.get("completion_tokens"),
+    )
 
 
 def _retry_after(r: httpx.Response) -> float | None:
@@ -129,6 +155,13 @@ def _describe_failure(r: httpx.Response, model: str, load_on_demand: bool = Fals
         code, message = error.get("code"), error.get("message")
     except ValueError, KeyError, TypeError, AttributeError:
         return f"inference endpoint returned {r.status_code}: {r.text[:300]}"
+    return describe_failure(r.status_code, code, message, model, load_on_demand)
+
+
+def describe_failure(
+    status: int, code: str | None, message: str | None, model: str, load_on_demand: bool
+) -> str:
+    """One line a person can act on, for an inference server's error code."""
     explained = {
         "model_not_loaded": (
             f"model '{model}' is not loaded on the inference server; load it there first"
@@ -164,7 +197,7 @@ def _describe_failure(r: httpx.Response, model: str, load_on_demand: bool = Fals
         )
     if code in explained:
         return explained[code]
-    return f"inference endpoint returned {r.status_code} {code}: {message}"
+    return f"inference endpoint returned {status} {code}: {message}"
 
 
 def _wire(message: dict) -> dict:

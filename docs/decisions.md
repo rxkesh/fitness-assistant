@@ -425,6 +425,39 @@ asleep.
   one.
 - Each error R2P can give for a load is turned into a sentence the person can act on.
 
+## Model calls as each person (R2P ADR 0016)
+
+With `FITNESS_INFERENCE_SERVICE_TOKEN` set, in R2P mode, each model call carries
+`X-R2P-On-Behalf-Of` with the person's R2P id (`R2PClient.acting_for`), so the usage,
+the limits and the right to load a model are theirs, not the operator's.
+
+- **Loads only for a person's own request.** A request to fitness carries R2P's mark
+  (`X-R2P-Request-Mark`); fitness passes it back with `X-R2P-Load`. The proactive
+  checks have no mark and never ask to load. Without a mark (an older Gateway)
+  fitness asks for no load at all rather than be refused.
+- **A load only until it works.** R2P's mark lasts five minutes and is checked on
+  every call that asks for a load, so a long agent run asks only until a call to that
+  model succeeds; a refused load is tried once more without one, which works whenever
+  the model is already loaded.
+- **One provider per person in the background.** `run_all` asks for each person's own
+  provider. Someone who did not sign in through R2P gets none: no model, as when the
+  model is not loaded.
+- **Retried only when nothing ran.** A model call is not retried by r2p-app
+  (`retry=False`): a second answer would cost the person twice. A `429` or `503` with
+  a short `Retry-After` (15 s at most) is tried once more, as before.
+- **The token stays secret.** `SecretStr` in the settings, sent only over https.
+- **Built switched off.** With no service token, every call uses
+  `FITNESS_INFERENCE_API_KEY` as before, so R2P's side can be switched on first.
+- **Browser sessions ask for the app's sign-in.** R2P's live-token rule names only
+  people who hold a fitness token. fitness is api-only (`exposure = "api"` in R2P's
+  registry), so a browser session never reaches it, and an expired app token is
+  refused by the Gateway before it does. Should fitness get a page, a request with
+  `X-R2P-Via: session` gets the sign-in error on model features, without a call to
+  R2P, and never a shared key. Whether a page should instead offer its own sign-in
+  is a product decision for then.
+- **No texts.** fitness does not send texts (`notify`): its notices stay in its own
+  inbox. The `notify` grant is not asked for.
+
 ## Network access before R2P identity
 
 **A shared access token for use on the local network.** The front end is being built

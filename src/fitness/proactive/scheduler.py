@@ -30,6 +30,6 @@ class Scheduler:
             wait = self._interval
             try:
                 with get_sessionmaker()() as db:
-                    service.run_all(db, get_background_inference_provider())
+                    service.run_all(db, get_background_inference_provider)
             except Exception:
                 log.exception("proactive run failed")

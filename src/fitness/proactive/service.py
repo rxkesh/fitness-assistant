@@ -1,5 +1,6 @@
 import logging
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select, text, update
@@ -89,17 +90,22 @@ def run_user(
 
 
 def run_all(
-    db: Session, inference: InferenceProvider | None = None, now: datetime | None = None
+    db: Session,
+    inference_for: Callable[[User], InferenceProvider | None] | None = None,
+    now: datetime | None = None,
 ) -> int:
-    """Every user. Returns the number of notices created; commits per user. Does nothing
-    if another process is already running the checks."""
+    """Every user. `inference_for(user)` gives the model to use for that person, or
+    None to go without (each person's calls are theirs behind R2P). Returns the number
+    of notices created; commits per user. Does nothing if another process is already
+    running the checks."""
     if not db.scalar(text("SELECT pg_try_advisory_lock(:k)"), {"k": _LOCK}):
         return 0
     try:
         count = 0
-        for user_id in list(db.scalars(select(User.id))):
+        for user in list(db.scalars(select(User))):
             try:
-                count += len(run_user(db, user_id, inference, now))
+                inference = inference_for(user) if inference_for else None
+                count += len(run_user(db, user.id, inference, now))
                 db.commit()
             except Exception:
                 db.rollback()
