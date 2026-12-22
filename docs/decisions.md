@@ -560,6 +560,23 @@ Templates are in `deploy/systemd/`, installed by `scripts/service.sh`; see
   secrets in `.env`. Both change with the move behind R2P (shared PostgreSQL with
   peer authentication, systemd credentials).
 
+## The bundled scripts behind R2P
+
+Once fitness serves only on R2P's socket, `scripts/chat.py`, `meal.py` and `plan.py`
+reach it the way any client does: through the Gateway, with a token bound to the
+fitness app from R2P's device sign-in (`scripts/signin.py`).
+
+- **Not the socket directly.** The scripts run as the service's own user, who can open
+  the socket, but the socket trusts whatever `X-R2P-*` headers it is sent. A script
+  naming a person there would skip R2P's sign-in; going through the Gateway keeps the
+  one way in, and its token can be revoked on R2P's page.
+- **The token in a file** (`.dev/client-token`, mode 600, untracked), not the system
+  keyring: the scripts are a developer's tools on the service's own host, where `.env`
+  already holds the inference token the same way. It is bound to fitness, so it opens
+  nothing else.
+- **No new default address.** `FITNESS_CLIENT_URL` is unset by default; in R2P mode
+  without it the scripts stop and say what to set, instead of guessing a host name.
+
 ## Conventions
 
 - **Transactions:** services flush, callers commit. A REST route commits once at the

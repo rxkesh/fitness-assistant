@@ -104,6 +104,21 @@ dev:local-user`, dry run first), and start it. If step 8 is done, open port 8000
 again and give the clients the shared token. The dump from step 3 is the last
 resort: it holds everything as it was before the move.
 
+**The bundled scripts** (`chat.py`, `meal.py`, `plan.py`) then go through R2P like any
+other client. In `.env`, set `FITNESS_CLIENT_URL=https://<r2p host>/apps/fitness`, and
+`FITNESS_CLIENT_CA_FILE` to R2P's browser root if this machine does not trust it (a
+public certificate: the copy you put on your phones). Then sign them in once:
+
+```bash
+uv run python scripts/signin.py
+```
+
+It prints a code and a link. Open the link where you are signed in to R2P, check the
+app is "fitness", choose how long it stays signed in, and Allow. The token, bound to
+fitness, goes to `.dev/client-token` (mode 600) and is never shown; it is listed on
+R2P's page under API tokens as "fitness scripts on <host>", where you can revoke it.
+Run it again when it expires. `scripts/service.sh status` checks the socket itself.
+
 **What stays as it is:** the database (still this repository's PostgreSQL), and
 inference, which still uses your own R2P token from `.env` until R2P can act on a
 person's behalf (its ADR 0016). `GET /v1/calendar.ics` cannot be subscribed to

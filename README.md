@@ -176,7 +176,9 @@ A notice is only a notice: the checks never log, schedule, re-plan or approve an
 They reach you through the inbox and the dashboard's unread count; there is no push,
 email or message delivery yet.
 
-To try it from a terminal: `make run`, then `uv run python scripts/chat.py`. See
+To try it from a terminal: `make run`, then `uv run python scripts/chat.py`. Behind
+R2P, set `FITNESS_CLIENT_URL` and sign the scripts in once with
+`uv run python scripts/signin.py` ([operations](docs/operations.md#switching-to-r2p)). See
 [docs/testing.md](docs/testing.md) for what to test by hand.
 
 Building a client (web, iOS)? Start with [docs/frontend-guide.md](docs/frontend-guide.md).
