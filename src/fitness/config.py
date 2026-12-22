@@ -3,7 +3,7 @@ from functools import lru_cache
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import field_validator
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -50,7 +50,7 @@ class Settings(BaseSettings):
     # every model call goes as the person it is for (X-R2P-On-Behalf-Of): their usage,
     # their limits, their right to load models. INFERENCE_API_KEY is then unused. Unset:
     # every call uses INFERENCE_API_KEY, as before. A secret: never logged.
-    inference_service_token: str | None = None
+    inference_service_token: SecretStr | None = None
     agent_action_ttl_days: int = 7
 
     # The user's other calendar: an .ics feed URL (may contain a secret token) or a file

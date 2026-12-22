@@ -435,11 +435,17 @@ the limits and the right to load a model are theirs, not the operator's.
   (`X-R2P-Request-Mark`); fitness passes it back with `X-R2P-Load`. The proactive
   checks have no mark and never ask to load. Without a mark (an older Gateway)
   fitness asks for no load at all rather than be refused.
+- **A load only until it works.** R2P's mark lasts five minutes and is checked on
+  every call that asks for a load, so a long agent run asks only until a call to that
+  model succeeds; a refused load is tried once more without one, which works whenever
+  the model is already loaded.
 - **One provider per person in the background.** `run_all` asks for each person's own
   provider. Someone who did not sign in through R2P gets none: no model, as when the
   model is not loaded.
-- **Not retried.** A model call goes once (`retry=False`); a second answer would cost
-  the person twice.
+- **Retried only when nothing ran.** A model call is not retried by r2p-app
+  (`retry=False`): a second answer would cost the person twice. A `429` or `503` with
+  a short `Retry-After` (15 s at most) is tried once more, as before.
+- **The token stays secret.** `SecretStr` in the settings, sent only over https.
 - **Built switched off.** With no service token, every call uses
   `FITNESS_INFERENCE_API_KEY` as before, so R2P's side can be switched on first.
 - **No texts.** fitness does not send texts (`notify`): its notices stay in its own

@@ -1,6 +1,8 @@
 """Model calls as the person they are for, with fitness's service token (R2P ADR 0016),
 against r2p-app's fake Gateway."""
 
+import json
+
 import pytest
 from fastapi import Request
 from r2p_app.fake import FakeGateway
@@ -8,12 +10,13 @@ from r2p_app.fake import FakeGateway
 from fitness.config import get_settings
 from fitness.errors import ProviderUnavailableError
 from fitness.identity.models import User
-from fitness.integrations.inference import registry
+from fitness.integrations.inference import r2p_service, registry
 from fitness.integrations.inference.openai_compatible import OpenAICompatibleProvider
 from fitness.integrations.inference.r2p_service import (
     R2PServiceProvider,
     SignInRequiredError,
     gateway_base,
+    service_client,
 )
 
 HELLO = [{"role": "user", "content": "How was my week?"}]
@@ -84,7 +87,8 @@ def test_a_persons_request_is_their_own_model_call(gateway):
     [sent] = chats(gateway)
     assert sent["x-r2p-on-behalf-of"] == alice.id
     assert sent["x-r2p-context"] == "conv-1"
-    assert gateway.built_with == [("https://r2p.test", get_settings().inference_service_token)]
+    token = get_settings().inference_service_token.get_secret_value()
+    assert gateway.built_with == [("https://r2p.test", token)]
 
 
 def test_a_persons_request_may_load_their_model(gateway):
@@ -126,8 +130,9 @@ def test_background_work_is_the_persons_but_never_loads(gateway):
 def test_background_work_goes_without_a_model_that_is_not_loaded(gateway):
     gateway.fail("POST", "/v1/chat/completions", 409, "model_not_loaded")
     user = User(identity_provider="r2p", subject=gateway.person("alice").id)
-    with pytest.raises(ProviderUnavailableError, match="not loaded"):
+    with pytest.raises(ProviderUnavailableError, match="background checks never load") as raised:
         registry.get_background_inference_provider(user).complete(HELLO, [])
+    assert "LOAD_ON_DEMAND" not in raised.value.message
 
 
 def test_background_work_skips_someone_r2p_does_not_know(gateway):
@@ -144,15 +149,70 @@ def test_a_person_without_a_live_app_token_is_asked_to_sign_in(gateway):
     assert raised.value.status == 403 and "sign in" in raised.value.message
 
 
-def test_a_person_who_cannot_load_gets_a_clear_refusal(gateway):
+def loads_asked(gateway):
+    return [h.get("x-r2p-load") == "on-demand" for h in chats(gateway)]
+
+
+def test_a_long_run_asks_for_a_load_only_until_it_works(gateway):
+    """R2P's mark lasts five minutes and is checked on every call that asks for a load.
+    A run whose first step loaded the model must not ask again on later steps."""
+    provider = registry.get_inference_provider(request_from(gateway, "alice"))
+    provider.complete(HELLO, [])
+    gateway._marks.clear()  # the mark has expired: R2P would refuse a load now
+    provider.complete(HELLO, [])
+    provider.complete(HELLO, [])
+    assert loads_asked(gateway) == [True, False, False]
+
+
+def test_a_refused_load_is_tried_once_without_it(gateway):
+    """An expired mark, or a person who may not load: the model may be loaded anyway."""
     gateway.person("alice").may_load = False
     provider = registry.get_inference_provider(request_from(gateway, "alice"))
-    with pytest.raises(ProviderUnavailableError, match="may not load"):
+    gateway.reply("Here you go.")
+    assert provider.complete(HELLO, []).content == "Here you go."
+    assert loads_asked(gateway) == [True, False]
+
+
+def test_a_refused_load_of_a_stopped_model_says_so(gateway):
+    gateway.fail("POST", "/v1/chat/completions", 403, "permission_denied")
+    gateway.fail("POST", "/v1/chat/completions", 409, "model_not_loaded")
+    provider = registry.get_inference_provider(request_from(gateway, "alice"))
+    with pytest.raises(ProviderUnavailableError, match="would not load it") as raised:
         provider.complete(HELLO, [])
+    assert "account may not load" not in raised.value.message
+    assert loads_asked(gateway) == [True, False]
+
+
+def test_a_short_wait_is_retried_once(gateway, monkeypatch):
+    waits = []
+    monkeypatch.setattr(r2p_service.time, "sleep", waits.append)
+    gateway.fail("POST", "/v1/chat/completions", 503, "unavailable", retry_after=2)
+    provider = registry.get_inference_provider(request_from(gateway, "alice"))
+    assert provider.complete(HELLO, []).content == "ok"
+    assert waits == [2] and len(chats(gateway)) == 2
+
+
+def test_a_long_wait_is_not(gateway, monkeypatch):
+    monkeypatch.setattr(r2p_service.time, "sleep", lambda _: pytest.fail("slept"))
+    gateway.fail("POST", "/v1/chat/completions", 429, "rate_limited", retry_after=60)
+    provider = registry.get_inference_provider(request_from(gateway, "alice"))
+    with pytest.raises(ProviderUnavailableError):
+        provider.complete(HELLO, [])
+    assert len(chats(gateway)) == 1
+
+
+def test_the_service_token_goes_over_https_only():
+    with pytest.raises(ProviderUnavailableError, match="https"):
+        service_client("http://r2p-shamu.local", "r2ps_secret", None)
+
+
+def test_the_service_token_is_kept_out_of_the_settings_repr(gateway):
+    token = get_settings().inference_service_token.get_secret_value()
+    assert token not in repr(get_settings())
 
 
 def test_errors_never_carry_the_service_token(gateway):
-    token = get_settings().inference_service_token
+    token = get_settings().inference_service_token.get_secret_value()
     gateway.fail("POST", "/v1/chat/completions", 503, "unavailable", times=3)
     provider = registry.get_inference_provider(request_from(gateway, "alice"))
     with pytest.raises(ProviderUnavailableError) as raised:
@@ -182,3 +242,27 @@ def test_dev_mode_never_acts_for_anyone(gateway, monkeypatch):
 def test_the_gateway_base_drops_v1():
     assert gateway_base("https://r2p-shamu.local/v1") == "https://r2p-shamu.local"
     assert gateway_base("https://r2p-shamu.local/v1/") == "https://r2p-shamu.local"
+
+
+def test_a_chat_run_tells_the_person_to_sign_in(app, client):
+    """The agent run records the sign-in error as its failure and the stream still ends
+    with run_finished (it is a ProviderUnavailableError, 403 r2p_sign_in_required)."""
+
+    class SignedOut:
+        def complete(self, *args, **kwargs):
+            raise SignInRequiredError("sign in to the fitness app again")
+
+    app.dependency_overrides[registry.get_inference_provider] = SignedOut
+    sid = client.post("/v1/agent/sessions", json={"workflow": "coach"}).json()["id"]
+    r = client.post(f"/v1/agent/sessions/{sid}/runs/stream", json={"message": "hi"})
+    events = [
+        (block.split("\n")[0].removeprefix("event: "), json.loads(block.split("data: ", 1)[1]))
+        for block in r.text.strip().split("\n\n")
+    ]
+    assert [name for name, _ in events] == ["run_started", "run_finished"]
+    run = events[-1][1]["run"]
+    assert run["status"] == "failed" and "sign in" in run["error"]
+    waited = client.post(f"/v1/agent/sessions/{sid}/runs", json={"message": "hi"})
+    assert waited.status_code == 200 and "sign in" in waited.json()["error"]
+    assert SignInRequiredError.status == 403
+    assert SignInRequiredError.code == "r2p_sign_in_required"

@@ -28,7 +28,7 @@ def get_inference_provider(request: Request) -> InferenceProvider | None:
             who = identity_from_scope(request.scope)
         except IdentityMissing:
             raise UnauthorizedError("not signed in through R2P") from None
-        return _for_person(s, who.user_id, who.request_mark, s.inference_load_on_demand)
+        return _for_person(s, who.user_id, who.request_mark, s.inference_load_on_demand, False)
     return _shared(s, s.inference_load_on_demand)
 
 
@@ -46,7 +46,7 @@ def get_background_inference_provider(user: User | None = None) -> InferenceProv
     if _acts_for_people(s):
         if user is None or user.identity_provider != "r2p":
             return None
-        return _for_person(s, user.subject, None, load_on_demand=False)
+        return _for_person(s, user.subject, None, load_on_demand=False, background=True)
     return _shared(s, load_on_demand=False)
 
 
@@ -54,15 +54,20 @@ def _configured(s: Settings) -> bool:
     return bool(s.inference_base_url and s.inference_model)
 
 
+def _service_token(s: Settings) -> str | None:
+    token = s.inference_service_token
+    return token.get_secret_value() or None if token is not None else None
+
+
 def _acts_for_people(s: Settings) -> bool:
-    return s.auth_mode == "r2p" and bool(s.inference_service_token)
+    return s.auth_mode == "r2p" and _service_token(s) is not None
 
 
 def _for_person(
-    s: Settings, person: str, mark: str | None, load_on_demand: bool
+    s: Settings, person: str, mark: str | None, load_on_demand: bool, background: bool
 ) -> InferenceProvider:
     client = service_client(
-        gateway_base(s.inference_base_url), s.inference_service_token, s.inference_ca_file
+        gateway_base(s.inference_base_url), _service_token(s), s.inference_ca_file
     ).acting_for(person, request_mark=mark)
     return R2PServiceProvider(
         client,
@@ -70,6 +75,8 @@ def _for_person(
         max_output_tokens=s.inference_max_output_tokens,
         # R2P loads only with the person's mark; without one, asking would be refused.
         load_on_demand=load_on_demand and mark is not None,
+        background=background,
+        unmarked=load_on_demand and mark is None,
     )
 
 
