@@ -311,3 +311,14 @@ def test_without_a_mark_an_unloaded_model_is_not_reloaded(gateway):
     with pytest.raises(ProviderUnavailableError, match="no request mark"):
         provider.complete(HELLO, [])
     assert loads_asked(gateway) == [False, False]
+
+
+def test_the_server_says_how_model_calls_go_without_the_token(gateway):
+    s = get_settings()
+    line = registry.describe_route(s)
+    assert line.startswith("Model calls: as each person, with fitness's service token")
+    assert s.inference_service_token.get_secret_value() not in line
+    shared = s.model_copy(update={"inference_service_token": None})
+    assert "one shared key" in registry.describe_route(shared)
+    off = s.model_copy(update={"inference_base_url": None})
+    assert "off" in registry.describe_route(off)

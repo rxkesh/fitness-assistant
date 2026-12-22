@@ -186,6 +186,9 @@ def main() -> None:
         for p in problems:
             print(p, file=sys.stderr)
         sys.exit(REFUSED)
+    from fitness.integrations.inference.registry import describe_route
+
+    print(describe_route(settings), file=sys.stderr)  # the journal records it
 
     if settings.auth_mode == "r2p":
         # A socket left by a server that stopped uncleanly (check() made sure nothing

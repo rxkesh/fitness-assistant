@@ -1,3 +1,5 @@
+from urllib.parse import urlsplit
+
 from fastapi import Request
 from r2p_app import IdentityMissing, identity_from_scope
 
@@ -60,6 +62,20 @@ def get_background_inference_provider(user: User | None = None) -> InferenceProv
             return None
         return _for_person(s, user.subject, None, load_on_demand=False, background=True)
     return _shared(s, load_on_demand=False)
+
+
+def describe_route(s: Settings) -> str:
+    """One line for the server's start: how model calls go, with no secret in it."""
+    if not _configured(s):
+        return "Model features: off (no FITNESS_INFERENCE_BASE_URL or MODEL)."
+    host = urlsplit(s.inference_base_url).hostname
+    if _acts_for_people(s):
+        loads = "on a person's request" if s.inference_load_on_demand else "never"
+        return (
+            f"Model calls: as each person, with fitness's service token, via {host}; "
+            f"model {s.inference_model}; loads {loads}."
+        )
+    return f"Model calls: one shared key for everyone, via {host}; model {s.inference_model}."
 
 
 def _configured(s: Settings) -> bool:
