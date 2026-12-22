@@ -46,6 +46,17 @@ class SignInRequiredError(ProviderUnavailableError):
     code = "r2p_sign_in_required"
 
 
+class SignInFirst:
+    """For someone R2P would refuse every call for: answers each call with the sign-in
+    error, without asking R2P. Routes that work without a model still work."""
+
+    def __init__(self, message: str):
+        self._message = message
+
+    def complete(self, *args, **kwargs) -> AssistantTurn:
+        raise SignInRequiredError(self._message)
+
+
 class R2PServiceProvider:
     def __init__(
         self,

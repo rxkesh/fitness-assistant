@@ -448,6 +448,13 @@ the limits and the right to load a model are theirs, not the operator's.
 - **The token stays secret.** `SecretStr` in the settings, sent only over https.
 - **Built switched off.** With no service token, every call uses
   `FITNESS_INFERENCE_API_KEY` as before, so R2P's side can be switched on first.
+- **Browser sessions ask for the app's sign-in.** R2P's live-token rule names only
+  people who hold a fitness token. fitness is api-only (`exposure = "api"` in R2P's
+  registry), so a browser session never reaches it, and an expired app token is
+  refused by the Gateway before it does. Should fitness get a page, a request with
+  `X-R2P-Via: session` gets the sign-in error on model features, without a call to
+  R2P, and never a shared key. Whether a page should instead offer its own sign-in
+  is a product decision for then.
 - **No texts.** fitness does not send texts (`notify`): its notices stay in its own
   inbox. The `notify` grant is not asked for.
 

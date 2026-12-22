@@ -8,6 +8,7 @@ from fitness.integrations.inference.openai_compatible import OpenAICompatiblePro
 from fitness.integrations.inference.provider import InferenceProvider
 from fitness.integrations.inference.r2p_service import (
     R2PServiceProvider,
+    SignInFirst,
     gateway_base,
     service_client,
 )
@@ -28,6 +29,17 @@ def get_inference_provider(request: Request) -> InferenceProvider | None:
             who = identity_from_scope(request.scope)
         except IdentityMissing:
             raise UnauthorizedError("not signed in through R2P") from None
+        if who.via != "app-token":
+            # A browser session holds no fitness token, so R2P would refuse every call
+            # for them (403 person_not_signed_in). fitness is api-only today (R2P's
+            # registry: exposure "api"), so this does not happen; if it ever gets a
+            # page, its model features ask for the app's sign-in rather than fall back
+            # to a shared key, which would defeat R2P's ADR 0016.
+            return SignInFirst(
+                "model features use the fitness app's own sign-in: sign in to the fitness "
+                "app (R2P's device sign-in) to use them; a sign-in on R2P's web page is "
+                "not enough"
+            )
         return _for_person(s, who.user_id, who.request_mark, s.inference_load_on_demand, False)
     return _shared(s, s.inference_load_on_demand)
 

@@ -56,14 +56,14 @@ def settings(monkeypatch, **env):
     get_settings.cache_clear()
 
 
-def request_from(gateway, username, mark=True):
+def request_from(gateway, username, mark=True, via="app-token"):
     """A request to fitness as R2P forwards it: the person's identity headers, and the
     mark R2P puts on a request the person made."""
     person = gateway.person(username)
     headers = {
         "x-r2p-user-id": person.id,
         "x-r2p-user": username,
-        "x-r2p-via": "app-token",
+        "x-r2p-via": via,
     }
     if mark:
         headers["x-r2p-request-mark"] = gateway.request_mark("fitness", username)
@@ -266,3 +266,21 @@ def test_a_chat_run_tells_the_person_to_sign_in(app, client):
     assert waited.status_code == 200 and "sign in" in waited.json()["error"]
     assert SignInRequiredError.status == 403
     assert SignInRequiredError.code == "r2p_sign_in_required"
+
+
+def test_a_browser_session_is_asked_for_the_apps_sign_in_without_a_call(gateway):
+    """A browser session holds no fitness token, so R2P would refuse every call for it.
+    fitness is api-only today; if it ever gets a page, model features ask for the
+    app's sign-in, never fall back to a shared key, and other routes still work."""
+    provider = registry.get_inference_provider(request_from(gateway, "alice", via="session"))
+    with pytest.raises(SignInRequiredError, match="fitness app"):
+        provider.complete(HELLO, [])
+    assert chats(gateway) == [], "nothing is sent that R2P would refuse"
+
+
+def test_background_work_for_someone_whose_app_token_lapsed(gateway):
+    """Their next check gets the sign-in error, which the checks treat as no model."""
+    gateway.revoke(gateway.alice_app_token)
+    user = User(identity_provider="r2p", subject=gateway.person("alice").id)
+    with pytest.raises(ProviderUnavailableError):
+        registry.get_background_inference_provider(user).complete(HELLO, [])
