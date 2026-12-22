@@ -68,14 +68,19 @@ def describe_route(s: Settings) -> str:
     """One line for the server's start: how model calls go, with no secret in it."""
     if not _configured(s):
         return "Model features: off (no FITNESS_INFERENCE_BASE_URL or MODEL)."
-    host = urlsplit(s.inference_base_url).hostname
+    try:
+        # Only the host: the address could carry a user and password.
+        host = urlsplit(s.inference_base_url).hostname or "an address with no host"
+    except ValueError:
+        host = "an unreadable address"
     if _acts_for_people(s):
         loads = "on a person's request" if s.inference_load_on_demand else "never"
         return (
             f"Model calls: as each person, with fitness's service token, via {host}; "
             f"model {s.inference_model}; loads {loads}."
         )
-    return f"Model calls: one shared key for everyone, via {host}; model {s.inference_model}."
+    key = "one shared key for everyone" if s.inference_api_key else "no key (none set)"
+    return f"Model calls: {key}, via {host}; model {s.inference_model}."
 
 
 def _configured(s: Settings) -> bool:

@@ -54,14 +54,15 @@ FITNESS_INFERENCE_SERVICE_TOKEN=r2ps_...              # fitness's own service to
 
 - **Token:** behind R2P (R2P mode), fitness's own service token, made by the operator
   (`r2p-auth service-token create`); each model call goes as the person it is for
-  ([operations](docs/operations.md)). Outside R2P mode, `FITNESS_INFERENCE_API_KEY`
-  instead: an R2P API token from its page or from app sign-in by code. Either lives
-  only in `.env`, which is git-ignored. The server's first log line says which it
-  uses.
+  ([operations](docs/operations.md)). Without one (or outside R2P mode),
+  `FITNESS_INFERENCE_API_KEY` instead: an R2P API token from its page or from app
+  sign-in by code. Either lives only in `.env`, which is git-ignored. The server's
+  first log line says which it uses.
 - **Models:** by default a request whose model is not loaded fails with a message saying
   so; load it on the R2P Models & GPU page. With `FITNESS_INFERENCE_LOAD_ON_DEMAND=true`
-  (R2P API 0.24.0+, and an R2P account allowed to load models), a request a person made
-  asks R2P to load the stopped model and waits for it. R2P never unloads another model
+  (R2P API 0.24.0+; with the service token, fitness's `load` grant and a person allowed
+  to load models, otherwise an R2P account allowed to), a request a person made asks R2P
+  to load the stopped model and waits for it. R2P never unloads another model
   to make room, so with the GPU full it still fails, with a message saying why. The
   background checks never load a model.
 - **Model choice matters:** see [the evaluation results](docs/evaluation/README.md).
