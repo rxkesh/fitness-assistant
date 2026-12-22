@@ -1,27 +1,79 @@
-from fitness.config import get_settings
+from fastapi import Request
+from r2p_app import IdentityMissing, identity_from_scope
+
+from fitness.config import Settings, get_settings
+from fitness.errors import UnauthorizedError
+from fitness.identity.models import User
 from fitness.integrations.inference.openai_compatible import OpenAICompatibleProvider
 from fitness.integrations.inference.provider import InferenceProvider
+from fitness.integrations.inference.r2p_service import (
+    R2PServiceProvider,
+    gateway_base,
+    service_client,
+)
 
 
-def get_inference_provider() -> InferenceProvider | None:
-    """The configured provider, or None. FastAPI dependency; tests override it.
+def get_inference_provider(request: Request) -> InferenceProvider | None:
+    """The provider for a request a person made, or None. FastAPI dependency; tests
+    override it.
 
-    For work a person asked for, so it may have a stopped model loaded when
-    FITNESS_INFERENCE_LOAD_ON_DEMAND is set."""
-    return _build(get_settings().inference_load_on_demand)
-
-
-def get_background_inference_provider() -> InferenceProvider | None:
-    """For work nobody is waiting on (the proactive checks). Never loads a model: a
-    scheduled job should not take GPU memory on its own. It uses the model if it is
-    already loaded, and otherwise goes without."""
-    return _build(load_on_demand=False)
-
-
-def _build(load_on_demand: bool) -> InferenceProvider | None:
+    With fitness's service token (R2P mode), the model is called as that person, and a
+    stopped model may be loaded for them (FITNESS_INFERENCE_LOAD_ON_DEMAND) because R2P
+    marked this as their request. Without it, the shared INFERENCE_API_KEY, as before."""
     s = get_settings()
-    if not (s.inference_base_url and s.inference_model):
+    if not _configured(s):
         return None
+    if _acts_for_people(s):
+        try:
+            who = identity_from_scope(request.scope)
+        except IdentityMissing:
+            raise UnauthorizedError("not signed in through R2P") from None
+        return _for_person(s, who.user_id, who.request_mark, s.inference_load_on_demand)
+    return _shared(s, s.inference_load_on_demand)
+
+
+def get_background_inference_provider(user: User | None = None) -> InferenceProvider | None:
+    """For work nobody is waiting on (the proactive checks), for `user`. Never loads a
+    model: a scheduled job should not take GPU memory on its own. It uses the model if
+    it is already loaded, and otherwise goes without (R2P answers 409 model_not_loaded,
+    which the checks treat as no model).
+
+    With the service token, the call is that person's, with no request mark; someone
+    who did not sign in through R2P gets None."""
+    s = get_settings()
+    if not _configured(s):
+        return None
+    if _acts_for_people(s):
+        if user is None or user.identity_provider != "r2p":
+            return None
+        return _for_person(s, user.subject, None, load_on_demand=False)
+    return _shared(s, load_on_demand=False)
+
+
+def _configured(s: Settings) -> bool:
+    return bool(s.inference_base_url and s.inference_model)
+
+
+def _acts_for_people(s: Settings) -> bool:
+    return s.auth_mode == "r2p" and bool(s.inference_service_token)
+
+
+def _for_person(
+    s: Settings, person: str, mark: str | None, load_on_demand: bool
+) -> InferenceProvider:
+    client = service_client(
+        gateway_base(s.inference_base_url), s.inference_service_token, s.inference_ca_file
+    ).acting_for(person, request_mark=mark)
+    return R2PServiceProvider(
+        client,
+        s.inference_model,
+        max_output_tokens=s.inference_max_output_tokens,
+        # R2P loads only with the person's mark; without one, asking would be refused.
+        load_on_demand=load_on_demand and mark is not None,
+    )
+
+
+def _shared(s: Settings, load_on_demand: bool) -> InferenceProvider:
     return OpenAICompatibleProvider(
         s.inference_base_url,
         s.inference_model,

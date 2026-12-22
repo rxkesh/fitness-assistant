@@ -129,7 +129,7 @@ requires-dist = [
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "pydantic-settings", specifier = ">=2.6" },
     { name = "python-multipart", specifier = ">=0.0.20" },
-    { name = "r2p-app", git = "https://github.com/rxkesh/r2p-engine?subdirectory=clients%2Fpython&rev=6c2d2612f459203827454cfa2548c35d0493079e" },
+    { name = "r2p-app", git = "https://github.com/rxkesh/r2p-engine?subdirectory=clients%2Fpython&rev=51a8f697bba58a676a7489c43bb09539e8883808" },
     { name = "recurring-ical-events", specifier = ">=3" },
     { name = "sqlalchemy", specifier = ">=2.0.36" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
@@ -731,8 +731,8 @@ wheels = [
 
 [[package]]
 name = "r2p-app"
-version = "0.35.0"
-source = { git = "https://github.com/rxkesh/r2p-engine?subdirectory=clients%2Fpython&rev=6c2d2612f459203827454cfa2548c35d0493079e#6c2d2612f459203827454cfa2548c35d0493079e" }
+version = "0.41.0"
+source = { git = "https://github.com/rxkesh/r2p-engine?subdirectory=clients%2Fpython&rev=51a8f697bba58a676a7489c43bb09539e8883808#51a8f697bba58a676a7489c43bb09539e8883808" }
 dependencies = [
     { name = "httpx" },
 ]

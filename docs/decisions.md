@@ -425,6 +425,26 @@ asleep.
   one.
 - Each error R2P can give for a load is turned into a sentence the person can act on.
 
+## Model calls as each person (R2P ADR 0016)
+
+With `FITNESS_INFERENCE_SERVICE_TOKEN` set, in R2P mode, each model call carries
+`X-R2P-On-Behalf-Of` with the person's R2P id (`R2PClient.acting_for`), so the usage,
+the limits and the right to load a model are theirs, not the operator's.
+
+- **Loads only for a person's own request.** A request to fitness carries R2P's mark
+  (`X-R2P-Request-Mark`); fitness passes it back with `X-R2P-Load`. The proactive
+  checks have no mark and never ask to load. Without a mark (an older Gateway)
+  fitness asks for no load at all rather than be refused.
+- **One provider per person in the background.** `run_all` asks for each person's own
+  provider. Someone who did not sign in through R2P gets none: no model, as when the
+  model is not loaded.
+- **Not retried.** A model call goes once (`retry=False`); a second answer would cost
+  the person twice.
+- **Built switched off.** With no service token, every call uses
+  `FITNESS_INFERENCE_API_KEY` as before, so R2P's side can be switched on first.
+- **No texts.** fitness does not send texts (`notify`): its notices stay in its own
+  inbox. The `notify` grant is not asked for.
+
 ## Network access before R2P identity
 
 **A shared access token for use on the local network.** The front end is being built

@@ -163,6 +163,7 @@ for them.
 | 400 | `invalid_request` | A rule was broken ("that day has not happened yet") |
 | 404 | `not_found` | Missing, or belongs to someone else (indistinguishable on purpose) |
 | 409 | `conflict` | Clashes with existing state: an overlapping event, a plan that goes against an allergy, an action already decided |
+| 403 | `r2p_sign_in_required` | Behind R2P: the model may not be used for this person because they hold no live fitness app token (signed in only on R2P's web page, or the app's token expired or was revoked). Run the app's device sign-in again |
 | 503 | `provider_unavailable` | The model or an external service is not available. **The rest of the app still works**; disable only the feature that needs it |
 
 Validation errors (422) are FastAPI's shape; map `loc` to form fields:

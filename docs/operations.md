@@ -119,9 +119,27 @@ fitness, goes to `.dev/client-token` (mode 600) and is never shown; it is listed
 R2P's page under API tokens as "fitness scripts on <host>", where you can revoke it.
 Run it again when it expires. `scripts/service.sh status` checks the socket itself.
 
-**What stays as it is:** the database (still this repository's PostgreSQL), and
-inference, which still uses your own R2P token from `.env` until R2P can act on a
-person's behalf (its ADR 0016). `GET /v1/calendar.ics` cannot be subscribed to
+**Model calls as each person** (R2P API 0.41.0, its ADR 0016). Until then, inference
+uses your own R2P token, `FITNESS_INFERENCE_API_KEY`, for everybody. To switch:
+
+1. **R2P's side:** fitness's `on_behalf` grants in `deploy/site.toml` (`inference`,
+   and `load` if people's requests may load a model), deployed; then a service token
+   for fitness (`r2p-auth service-token create`). Never paste it into a chat.
+2. **In `.env`:** `FITNESS_INFERENCE_SERVICE_TOKEN=<that token>`, and
+   `FITNESS_INFERENCE_CA_FILE` set to the root that signs the Gateway's certificate
+   (R2P's browser root, the file `FITNESS_CLIENT_CA_FILE` names). Restart
+   (`scripts/service.sh restart`).
+3. **Check:** an agent turn from the app works, and R2P's usage page shows it as
+   yours, through fitness. Someone who uses fitness without a live fitness token sees
+   `403 r2p_sign_in_required` on model features: they sign in to the app again.
+4. **Then** remove `FITNESS_INFERENCE_API_KEY` from `.env`, and revoke that token on
+   R2P's page.
+
+**Going back:** remove `FITNESS_INFERENCE_SERVICE_TOKEN` (and put the API key back)
+and restart.
+
+**What stays as it is:** the database (still this repository's PostgreSQL).
+`GET /v1/calendar.ics` cannot be subscribed to
 behind R2P, because calendar apps cannot sign in; writing events to your calendar
 through R2P (its M25.6) replaces it.
 

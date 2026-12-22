@@ -59,4 +59,4 @@ ignore = ["B008"]  # FastAPI Depends() in defaults
 "tests/test_meal_planning.py" = ["E501"]
 
 [tool.uv.sources]
-r2p-app = { git = "https://github.com/rxkesh/r2p-engine", subdirectory = "clients/python", rev = "6c2d2612f459203827454cfa2548c35d0493079e" }
+r2p-app = { git = "https://github.com/rxkesh/r2p-engine", subdirectory = "clients/python", rev = "51a8f697bba58a676a7489c43bb09539e8883808" }

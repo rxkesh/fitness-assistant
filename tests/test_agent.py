@@ -523,6 +523,8 @@ def test_on_demand_refusals_are_explained():
 
 
 def test_background_checks_never_load_a_model(monkeypatch):
+    from fastapi import Request
+
     from fitness.config import get_settings
     from fitness.integrations.inference import registry
 
@@ -531,7 +533,8 @@ def test_background_checks_never_load_a_model(monkeypatch):
     monkeypatch.setenv("FITNESS_INFERENCE_LOAD_ON_DEMAND", "true")
     get_settings.cache_clear()
     try:
-        assert registry.get_inference_provider()._load_on_demand is True
+        request = Request({"type": "http", "headers": []})
+        assert registry.get_inference_provider(request)._load_on_demand is True
         assert registry.get_background_inference_provider()._load_on_demand is False
     finally:
         monkeypatch.undo()
