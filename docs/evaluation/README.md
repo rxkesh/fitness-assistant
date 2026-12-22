@@ -30,7 +30,10 @@ produced malformed arguments until the step limit. Logging salmon, it sent an it
 neither a catalog food nor calories and gave up after one refusal. Nothing wrong was
 written in either case: the backend refused.
 
-Recommendation: use qwen3.8-27b. The 8B model is roughly 2.5 times faster and usable for
+Since 2026-12-22 fitness runs on Inkling-2-Mini-UD-Q8_K_XL, R2P's always-loaded
+default ([decisions](../decisions.md)); it has not been through this suite yet.
+
+Recommendation at the time: use qwen3.8-27b. The 8B model is roughly 2.5 times faster and usable for
 simple questions, but unreliable at multi-field writes.
 
 ## What held in every run, on both models

@@ -446,6 +446,14 @@ the limits and the right to load a model are theirs, not the operator's.
   (`retry=False`): a second answer would cost the person twice. A `429` or `503` with
   a short `Retry-After` (15 s at most) is tried once more, as before.
 - **The token stays secret.** `SecretStr` in the settings, sent only over https.
+- **Switched on 2026-12-22, on Inkling-2-Mini.** Service token only; the shared key
+  is revoked. The model moved from qwen3.8-27b to `Inkling-2-Mini-UD-Q8_K_XL`
+  (approved by the user): R2P's site default, always loaded. With qwen3.8-27b every
+  load on someone's behalf was refused, since a load never unloads another person's
+  model and Inkling fills the GPU. The evaluation suite has not been run on Inkling
+  yet ([evaluation](evaluation/README.md)).
+- **The start says which.** `serve` prints one line of how model calls go (service
+  token or shared key, host, model, loads), never the token, so the journal shows it.
 - **Built switched off.** With no service token, every call uses
   `FITNESS_INFERENCE_API_KEY` as before, so R2P's side can be switched on first.
 - **Browser sessions ask for the app's sign-in.** R2P's live-token rule names only

@@ -311,3 +311,33 @@ def test_without_a_mark_an_unloaded_model_is_not_reloaded(gateway):
     with pytest.raises(ProviderUnavailableError, match="no request mark"):
         provider.complete(HELLO, [])
     assert loads_asked(gateway) == [False, False]
+
+
+def test_the_server_says_how_model_calls_go_without_the_token(gateway):
+    s = get_settings()
+    line = registry.describe_route(s)
+    assert line.startswith("Model calls: as each person, with fitness's service token")
+    assert s.inference_service_token.get_secret_value() not in line
+    assert "loads on a person's request" in line
+    never = s.model_copy(update={"inference_load_on_demand": False})
+    assert "loads never" in registry.describe_route(never)
+    # As the registry chooses: the token alone is not enough outside R2P mode.
+    dev = s.model_copy(update={"auth_mode": "dev", "inference_api_key": "sk-shared"})
+    assert "one shared key" in registry.describe_route(dev)
+    assert "sk-shared" not in registry.describe_route(dev)
+    shared = s.model_copy(update={"inference_service_token": None})
+    assert "no key" in registry.describe_route(shared)
+    off = s.model_copy(update={"inference_base_url": None})
+    assert registry.describe_route(off).startswith("Model features: off")
+
+
+def test_the_start_line_survives_an_odd_address(gateway):
+    s = get_settings()
+    for url, host in [
+        ("https://user:pw@r2p.test/v1", "via r2p.test;"),
+        ("https://[oops/v1", "via an unreadable address;"),
+        ("r2p.test/v1", "via an address with no host;"),
+    ]:
+        line = registry.describe_route(s.model_copy(update={"inference_base_url": url}))
+        assert host in line
+        assert "pw" not in line

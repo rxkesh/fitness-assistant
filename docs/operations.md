@@ -119,8 +119,11 @@ fitness, goes to `.dev/client-token` (mode 600) and is never shown; it is listed
 R2P's page under API tokens as "fitness scripts on <host>", where you can revoke it.
 Run it again when it expires. `scripts/service.sh status` checks the socket itself.
 
-**Model calls as each person** (R2P API 0.41.0, its ADR 0016). Until then, inference
-uses your own R2P token, `FITNESS_INFERENCE_API_KEY`, for everybody. To switch:
+**Model calls as each person** (R2P API 0.41.0, its ADR 0016). **Switched on
+2026-12-22**: fitness runs on its service token alone; the shared
+`FITNESS_INFERENCE_API_KEY` is removed and its token revoked. At start the journal
+says how model calls go (`Model calls: as each person, with fitness's service
+token, …`). How it was switched, for another install:
 
 1. **R2P's side:** fitness's `on_behalf` grants in `deploy/site.toml` (`inference`,
    and `load` if people's requests may load a model), deployed; then a service token
@@ -135,8 +138,12 @@ uses your own R2P token, `FITNESS_INFERENCE_API_KEY`, for everybody. To switch:
 4. **Then** remove `FITNESS_INFERENCE_API_KEY` from `.env`, and revoke that token on
    R2P's page.
 
-**Going back:** remove `FITNESS_INFERENCE_SERVICE_TOKEN` (and put the API key back)
-and restart.
+**Going back:** remove `FITNESS_INFERENCE_SERVICE_TOKEN`, make a new R2P API token
+for `FITNESS_INFERENCE_API_KEY` (the old one is revoked), and restart.
+
+**The model:** `Inkling-2-Mini-UD-Q8_K_XL`, R2P's site default, which stays loaded.
+A load on someone's behalf never unloads another person's model, so with the GPU
+full a model that is not already loaded (qwen3.8-27b, say) is refused for everyone.
 
 **What stays as it is:** the database (still this repository's PostgreSQL).
 `GET /v1/calendar.ics` cannot be subscribed to
