@@ -132,3 +132,42 @@ def test_the_scripts_paths_stay_under_the_apps_prefix():
     api = httpx.Client(base_url="https://r2p-shamu.local/apps/fitness", transport=transport)
     api.get("/v1/profile")
     assert seen == ["/apps/fitness/v1/profile"]
+
+
+def test_r2p_mode_never_sends_the_shared_token(settings):
+    token_file = settings(
+        AUTH_MODE="r2p", API_TOKEN="shared-1", CLIENT_URL="https://r2p-shamu.local/apps/fitness"
+    )
+    assert client_headers() == {}, "the shared token is not for the Gateway"
+    token_file.write_text("tok-1\n")
+    assert client_headers() == {"Authorization": "Bearer tok-1"}
+
+
+def test_sign_in_waits_while_r2p_is_busy_or_asks_it_to_slow_down():
+    client, _ = gateway(
+        [refused("auth_unavailable"), refused("rate_limited"), (200, {"token": "tok-1"})]
+    )
+    waits = []
+    assert sign_in(client, lambda *_: None, sleep=waits.append) == "tok-1"
+    assert waits == [5, 5, 10], "auth_unavailable keeps waiting; rate_limited adds 5 s"
+
+
+def test_sign_in_gives_up_at_the_codes_deadline(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr("fitness.client_signin.time.monotonic", lambda: clock[0])
+    client, seen = gateway([refused("authorization_pending")] * 200)
+
+    def sleep(seconds):
+        clock[0] += seconds
+
+    with pytest.raises(SignInError, match="expired"):
+        sign_in(client, lambda *_: None, sleep=sleep)
+    assert len(seen) - 1 == 600 // 5, "polls every 5 s for expires_in, then stops"
+
+
+def test_an_unexpected_refusal_names_the_code_not_the_secret():
+    client, _ = gateway([refused("invalid_request")])
+    with pytest.raises(SignInError) as raised:
+        sign_in(client, lambda *_: None, sleep=lambda _: None)
+    assert "invalid_request" in str(raised.value)
+    assert "dc-secret" not in str(raised.value)

@@ -77,7 +77,8 @@ class Settings(BaseSettings):
     # from `python scripts/signin.py` in `client_token_file`.
     client_url: str | None = None
     # A token for the bundled scripts, bound to the fitness app, written by
-    # scripts/signin.py (mode 600; .dev/ is not tracked). Used when api_token is unset.
+    # scripts/signin.py (mode 600; .dev/ is not tracked). Used in R2P mode, or in dev
+    # mode when api_token is unset.
     client_token_file: str = ".dev/client-token"
     # Root the bundled scripts trust for `client_url`'s certificate, when it is not in
     # the system store: behind R2P, its browser root. Unset: tls_ca_file, then the store.
@@ -107,7 +108,8 @@ def client_token() -> str | None:
     """The bearer token the bundled scripts send: the shared API token in dev mode,
     else the one scripts/signin.py saved. Never printed."""
     settings = get_settings()
-    if settings.api_token:
+    # R2P mode ignores the shared token (see app.py): never send it to the Gateway.
+    if settings.auth_mode == "dev" and settings.api_token:
         return settings.api_token
     try:
         with open(settings.client_token_file) as f:

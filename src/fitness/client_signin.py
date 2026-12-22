@@ -39,7 +39,7 @@ def sign_in(
     start = gateway.post(
         "/auth/device",
         json={
-            "client_name": client_name or f"fitness scripts on {socket.gethostname()}",
+            "client_name": (client_name or f"fitness scripts on {socket.gethostname()}")[:64],
             "platform": "other",
             "app": "fitness-scripts",
             "app_id": "fitness",
