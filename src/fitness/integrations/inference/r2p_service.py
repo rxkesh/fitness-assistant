@@ -104,25 +104,39 @@ class R2PServiceProvider:
         name = body.pop("model")
         chat = body.pop("messages")
         load = self._load_on_demand and name not in self._ready
-        try:
+        # At most one of each: a refused load tried without it, and a model unloaded
+        # mid-run (after a call to it worked) loaded once more. Neither repeats.
+        dropped_load = reloaded = False
+        while True:
             try:
                 completion = self._call(name, chat, conversation_id, load, body)
+                break
             except PermissionDenied as error:
-                if not load or error.code != "permission_denied":
-                    raise
-                # The load was refused: the mark expired during a long run, or this
-                # person may not load. The model may well be loaded; ask without.
-                load = False
-                completion = self._call(name, chat, conversation_id, load, body)
-        except PermissionDenied as error:
-            if error.code == "person_not_signed_in":
-                raise SignInRequiredError(
-                    "sign in to the fitness app again (R2P's device sign-in) so it may use "
-                    "models for you; a sign-in on R2P's web page alone is not enough"
-                ) from None
-            raise ProviderUnavailableError(self._explain(error, name, load)) from None
-        except R2PError as error:
-            raise ProviderUnavailableError(self._explain(error, name, load)) from None
+                if error.code == "person_not_signed_in":
+                    raise SignInRequiredError(
+                        "sign in to the fitness app again (R2P's device sign-in) so it may "
+                        "use models for you; a sign-in on R2P's web page alone is not enough"
+                    ) from None
+                if load and error.code == "permission_denied" and not dropped_load:
+                    # The load was refused: the mark expired during a long run, or this
+                    # person may not load. The model may well be loaded; ask without.
+                    load, dropped_load = False, True
+                    continue
+                raise ProviderUnavailableError(self._explain(error, name, load)) from None
+            except R2PError as error:
+                if (
+                    error.code == "model_not_loaded"
+                    and not load
+                    and self._load_on_demand
+                    and name in self._ready
+                    and not reloaded
+                ):
+                    # It answered earlier in this run and was unloaded since: load it
+                    # again for this request, once.
+                    self._ready.discard(name)
+                    load, reloaded = True, True
+                    continue
+                raise ProviderUnavailableError(self._explain(error, name, load)) from None
         self._ready.add(name)
         return parse_reply(dict(completion.body))
 

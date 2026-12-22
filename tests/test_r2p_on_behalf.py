@@ -284,3 +284,30 @@ def test_background_work_for_someone_whose_app_token_lapsed(gateway):
     user = User(identity_provider="r2p", subject=gateway.person("alice").id)
     with pytest.raises(ProviderUnavailableError):
         registry.get_background_inference_provider(user).complete(HELLO, [])
+
+
+def test_a_model_unloaded_mid_run_is_loaded_again_once(gateway):
+    provider = registry.get_inference_provider(request_from(gateway, "alice"))
+    provider.complete(HELLO, [])
+    gateway.fail("POST", "/v1/chat/completions", 409, "model_not_loaded")
+    gateway.reply("Back again.")
+    assert provider.complete(HELLO, []).content == "Back again."
+    assert loads_asked(gateway) == [True, False, True]
+
+
+def test_a_model_unloaded_twice_is_not_chased(gateway):
+    provider = registry.get_inference_provider(request_from(gateway, "alice"))
+    provider.complete(HELLO, [])
+    gateway.fail("POST", "/v1/chat/completions", 409, "model_not_loaded", times=2)
+    with pytest.raises(ProviderUnavailableError, match="not loaded"):
+        provider.complete(HELLO, [])
+    assert loads_asked(gateway) == [True, False, True]
+
+
+def test_without_a_mark_an_unloaded_model_is_not_reloaded(gateway):
+    provider = registry.get_inference_provider(request_from(gateway, "alice", mark=False))
+    provider.complete(HELLO, [])
+    gateway.fail("POST", "/v1/chat/completions", 409, "model_not_loaded")
+    with pytest.raises(ProviderUnavailableError, match="no request mark"):
+        provider.complete(HELLO, [])
+    assert loads_asked(gateway) == [False, False]

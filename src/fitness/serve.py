@@ -97,6 +97,17 @@ def _check_r2p(settings, uds: str | None) -> list[str]:
     # and the Gateway decides what a browser may do.
     if settings.cors_origins.strip():
         problems.append("Unset FITNESS_CORS_ORIGINS: behind R2P, pages are same-origin.")
+    # The service token is the app's whole credential: refuse to start rather than
+    # fail every model call (and every check run) at the first one.
+    base = getattr(settings, "inference_base_url", None) or ""
+    token = getattr(settings, "inference_service_token", None)
+    if hasattr(token, "get_secret_value"):
+        token = token.get_secret_value()
+    if token and not base.startswith("https://"):
+        problems.append(
+            "FITNESS_INFERENCE_SERVICE_TOKEN is sent only over https: set "
+            "FITNESS_INFERENCE_BASE_URL to the Gateway's https address."
+        )
     return problems
 
 

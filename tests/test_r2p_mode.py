@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 from sqlalchemy import select
 
 from fitness.app import create_app
@@ -228,6 +228,21 @@ def test_r2p_mode_listens_only_on_a_socket(tmp_path):
         live.listen()
         assert "already listening" in check(r2p_settings(), sock)[0]
     assert check(r2p_settings(), sock) == []  # a socket nobody answers on is replaced
+
+
+def test_r2p_mode_refuses_to_start_with_the_service_token_over_http(tmp_path):
+    sock = str(tmp_path / "fitness.sock")
+    plain = r2p_settings()
+    plain.inference_service_token = "r2ps_x"
+    plain.inference_base_url = "http://r2p-shamu.local/v1"
+    assert "https" in check(plain, sock)[0]
+    plain.inference_base_url = "https://r2p-shamu.local/v1"
+    assert check(plain, sock) == []
+    real = get_settings().model_copy(
+        update={"auth_mode": "r2p", "inference_base_url": "http://x/v1",
+                "inference_service_token": SecretStr("")}
+    )  # fmt: skip
+    assert not any("https" in p for p in check(real, sock)), "an empty token is no token"
 
 
 def test_dev_mode_does_not_take_a_socket(tmp_path):
