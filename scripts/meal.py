@@ -27,7 +27,7 @@ def main() -> None:
         raise SystemExit("give a description, --photo, or both")
     args.photo = [p.expanduser() for p in args.photo]
     api = httpx.Client(
-        base_url=args.url, timeout=660, headers=client_headers(), verify=client_verify()
+        base_url=args.url, timeout=660, headers=client_headers(args.url), verify=client_verify()
     )
 
     files = [("images", (p.name, p.read_bytes(), "application/octet-stream")) for p in args.photo]

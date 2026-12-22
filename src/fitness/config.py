@@ -1,6 +1,7 @@
 import re
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -111,23 +112,35 @@ def client_token() -> str | None:
     # R2P mode ignores the shared token (see app.py): never send it to the Gateway.
     if settings.auth_mode == "dev" and settings.api_token:
         return settings.api_token
+    return _saved_token()
+
+
+def _saved_token() -> str | None:
     try:
-        with open(settings.client_token_file) as f:
+        with open(get_settings().client_token_file) as f:
             return f.read().strip() or None
     except FileNotFoundError:
         return None
 
 
-def client_headers() -> dict[str, str]:
-    """Headers the bundled scripts send: their bearer token, if they have one."""
+def client_headers(url: str) -> dict[str, str]:
+    """Headers the bundled scripts send to `url`: their bearer token, if they have one.
+
+    The token from scripts/signin.py is an R2P token: it goes over https only."""
     token = client_token()
-    return {"Authorization": f"Bearer {token}"} if token else {}
+    if not token:
+        return {}
+    if token == _saved_token() and urlsplit(url).scheme != "https":
+        raise SystemExit(f"refusing to send the R2P sign-in token over plain http: {url}")
+    return {"Authorization": f"Bearer {token}"}
 
 
 def default_api_url() -> str:
     """Where the bundled scripts find the API."""
     settings = get_settings()
     if settings.client_url:
+        if urlsplit(settings.client_url).scheme != "https":
+            raise SystemExit(f"FITNESS_CLIENT_URL must be https: {settings.client_url}")
         return settings.client_url.rstrip("/")
     if settings.auth_mode == "r2p":
         raise SystemExit(

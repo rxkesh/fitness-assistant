@@ -28,7 +28,7 @@ def main() -> None:
     parser.add_argument("--url", default=default_api_url())
     args = parser.parse_args()
     api = httpx.Client(
-        base_url=args.url, timeout=1500, headers=client_headers(), verify=client_verify()
+        base_url=args.url, timeout=1500, headers=client_headers(args.url), verify=client_verify()
     )
 
     body = {"start_date": args.start.isoformat(), "days": args.days, "notes": args.notes}
