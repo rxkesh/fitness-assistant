@@ -71,6 +71,18 @@ class Settings(BaseSettings):
     # system store (e.g. the household root). Unset: the system store.
     tls_ca_file: str | None = None
 
+    # Where the bundled scripts (scripts/chat.py, meal.py, plan.py) reach the API.
+    # Unset: this host's port 8000, as `make run-lan` serves it (dev mode). Behind R2P:
+    # the Gateway's address, e.g. "https://r2p-shamu.local/apps/fitness", with a token
+    # from `python scripts/signin.py` in `client_token_file`.
+    client_url: str | None = None
+    # A token for the bundled scripts, bound to the fitness app, written by
+    # scripts/signin.py (mode 600; .dev/ is not tracked). Used when api_token is unset.
+    client_token_file: str = ".dev/client-token"
+    # Root the bundled scripts trust for `client_url`'s certificate, when it is not in
+    # the system store: behind R2P, its browser root. Unset: tls_ca_file, then the store.
+    client_ca_file: str | None = None
+
     # Browser origins allowed to call the API, comma-separated, for a web front end
     # served from somewhere else (e.g. "http://localhost:5173"). Empty: same-origin only.
     cors_origins: str = ""
@@ -91,18 +103,40 @@ def get_settings() -> Settings:
     return Settings()
 
 
+def client_token() -> str | None:
+    """The bearer token the bundled scripts send: the shared API token in dev mode,
+    else the one scripts/signin.py saved. Never printed."""
+    settings = get_settings()
+    if settings.api_token:
+        return settings.api_token
+    try:
+        with open(settings.client_token_file) as f:
+            return f.read().strip() or None
+    except FileNotFoundError:
+        return None
+
+
 def client_headers() -> dict[str, str]:
-    """Headers the bundled scripts send so they keep working when an API token is set."""
-    token = get_settings().api_token
+    """Headers the bundled scripts send: their bearer token, if they have one."""
+    token = client_token()
     return {"Authorization": f"Bearer {token}"} if token else {}
 
 
 def default_api_url() -> str:
-    """Where the bundled scripts find the API on this machine."""
-    scheme = "https" if get_settings().tls_cert_file else "http"
+    """Where the bundled scripts find the API."""
+    settings = get_settings()
+    if settings.client_url:
+        return settings.client_url.rstrip("/")
+    if settings.auth_mode == "r2p":
+        raise SystemExit(
+            "fitness runs behind R2P: set FITNESS_CLIENT_URL (e.g. "
+            "https://r2p-shamu.local/apps/fitness) and run `python scripts/signin.py`"
+        )
+    scheme = "https" if settings.tls_cert_file else "http"
     return f"{scheme}://127.0.0.1:8000"
 
 
 def client_verify() -> str | bool:
     """What the bundled scripts trust for the API's certificate."""
-    return get_settings().tls_ca_file or True
+    settings = get_settings()
+    return settings.client_ca_file or settings.tls_ca_file or True

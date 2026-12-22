@@ -44,8 +44,16 @@ case "${1:-}" in
     ;;
   status)
     systemctl --user --no-pager status "${NAMES[@]}" | grep -E "^●|Active:|Main PID:" || true
-    if curl -sk --max-time 3 "$(uv run --no-sync python -c \
-        'from fitness.config import default_api_url; print(default_api_url())')/healthz"; then
+    # R2P mode serves only on its unix socket; otherwise ask where the scripts reach it.
+    sock=$(uv run --no-sync python -c 'from fitness.config import get_settings as g
+s = g(); print(s.socket_path if s.auth_mode == "r2p" and s.socket_path else "")')
+    if [ -n "$sock" ]; then
+      check=(curl -s --max-time 3 --unix-socket "$sock" http://fitness/healthz)
+    else
+      check=(curl -sk --max-time 3 "$(uv run --no-sync python -c \
+        'from fitness.config import default_api_url; print(default_api_url())')/healthz")
+    fi
+    if "${check[@]}"; then
       echo
     else
       echo "the API is not answering"
