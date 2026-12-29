@@ -15,6 +15,7 @@ from fitness.errors import DomainError
 from fitness.goals.router import router as goals_router
 from fitness.identity.provider import get_identity_provider
 from fitness.infrastructure.database.session import get_sessionmaker
+from fitness.integrations.inference.key_keeper import KeyKeeper
 from fitness.meal_planning.router import plans_router, recipes_router, shopping_router
 from fitness.nutrition.drafts_router import router as meal_drafts_router
 from fitness.nutrition.router import router as nutrition_router
@@ -46,7 +47,10 @@ def create_app() -> FastAPI:
         scheduler = Scheduler(interval) if interval > 0 else None
         if scheduler:
             scheduler.start()
+        keeper = KeyKeeper()
+        keeper.start()
         yield
+        keeper.stop()
         if scheduler:
             scheduler.stop()
 

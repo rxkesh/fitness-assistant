@@ -133,10 +133,27 @@ token, …`). How it was switched, for another install:
    (R2P's browser root, the file `FITNESS_CLIENT_CA_FILE` names). Restart
    (`scripts/service.sh restart`).
 3. **Check:** an agent turn from the app works, and R2P's usage page shows it as
-   yours, through fitness. Someone who uses fitness without a live fitness token sees
-   `403 r2p_sign_in_required` on model features: they sign in to the app again.
+   yours, through fitness. Someone who has not started Fitness sees
+   `403 r2p_sign_in_required` on model features (below).
 4. **Then** remove `FITNESS_INFERENCE_API_KEY` from `.env`, and revoke that token on
    R2P's page.
+
+**For every account** (R2P API 0.47.0, its M28.5). Built, not switched on yet. R2P
+offers Fitness to everyone: a person taps Start on R2P's Apps page once, or allows the
+app's sign-in on their phone, which starts it too. fitness acts for whoever started it,
+and for nobody else; Stop on the same page ends that. To move an install:
+
+1. **R2P first:** its new version deployed, with fitness `everyone = true`. From then
+   on model features need the Start, also for people who used fitness before: tap it
+   once on the Apps page. Records, plans and logs are not affected.
+2. **This code second**, with its pinned `r2p-app`: stop the service, `git pull`,
+   `uv sync`, start it (`scripts/service.sh restart`). There is no migration.
+3. **The key:** in R2P's main checkout, `python -m scripts.site app-key fitness`. Then
+   in `.env` set `FITNESS_INFERENCE_SERVICE_TOKEN_FILE` to the file it names, remove
+   `FITNESS_INFERENCE_SERVICE_TOKEN`, and restart. fitness renews this one itself in
+   its last 30 days and keeps the next one beside it (`.renewed`).
+4. **Check** a chat from the app, then end the old key with `r2p-auth service-token
+   revoke` and its id from `r2p-auth service-token list`.
 
 **Going back:** remove `FITNESS_INFERENCE_SERVICE_TOKEN`, make a new R2P API token
 for `FITNESS_INFERENCE_API_KEY` (the old one is revoked), and restart.

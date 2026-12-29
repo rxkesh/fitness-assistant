@@ -103,9 +103,10 @@ def _check_r2p(settings, uds: str | None) -> list[str]:
     token = getattr(settings, "inference_service_token", None)
     if hasattr(token, "get_secret_value"):
         token = token.get_secret_value()
+    token = token or getattr(settings, "inference_service_token_file", None)
     if token and not base.startswith("https://"):
         problems.append(
-            "FITNESS_INFERENCE_SERVICE_TOKEN is sent only over https: set "
+            "FITNESS_INFERENCE_SERVICE_TOKEN (or its _FILE) is sent only over https: set "
             "FITNESS_INFERENCE_BASE_URL to the Gateway's https address."
         )
     return problems

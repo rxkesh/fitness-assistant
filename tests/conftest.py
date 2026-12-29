@@ -1,7 +1,11 @@
 import os
 
 # Must be set before anything imports fitness.config.
-os.environ["FITNESS_DATABASE_URL"] = "postgresql+psycopg://fitness@127.0.0.1:54329/fitness_test"
+# FITNESS_TEST_DATABASE_URL points them at another server: its database is emptied.
+os.environ["FITNESS_DATABASE_URL"] = (
+    os.environ.get("FITNESS_TEST_DATABASE_URL")
+    or "postgresql+psycopg://fitness@127.0.0.1:54329/fitness_test"
+)
 # Tests never reach real services, whatever the developer's .env points at.
 os.environ["FITNESS_USDA_API_KEY"] = ""
 os.environ["FITNESS_INFERENCE_BASE_URL"] = ""

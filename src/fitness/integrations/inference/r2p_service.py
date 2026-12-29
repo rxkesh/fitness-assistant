@@ -37,24 +37,13 @@ _MAX_RETRY_WAIT_SECONDS = 15.0
 
 
 class SignInRequiredError(ProviderUnavailableError):
-    """R2P will not let fitness use models for this person: they hold no live token of
-    the fitness app (signed in only on the web page, or the app's token expired or was
-    revoked). Signing in to the app again restores it. A ProviderUnavailableError, so
-    an agent run records it as its failure and still finishes."""
+    """R2P will not let fitness use models for this person: they have not started
+    Fitness, or stopped it. Its Apps page starts it, and so does allowing the app's
+    sign-in. A ProviderUnavailableError, so an agent run records it as its failure and
+    still finishes."""
 
     status = 403
     code = "r2p_sign_in_required"
-
-
-class SignInFirst:
-    """For someone R2P would refuse every call for: answers each call with the sign-in
-    error, without asking R2P. Routes that work without a model still work."""
-
-    def __init__(self, message: str):
-        self._message = message
-
-    def complete(self, *args, **kwargs) -> AssistantTurn:
-        raise SignInRequiredError(self._message)
 
 
 class R2PServiceProvider:
@@ -114,8 +103,8 @@ class R2PServiceProvider:
             except PermissionDenied as error:
                 if error.code == "person_not_signed_in":
                     raise SignInRequiredError(
-                        "sign in to the fitness app again (R2P's device sign-in) so it may "
-                        "use models for you; a sign-in on R2P's web page alone is not enough"
+                        "start Fitness on R2P's Apps page so it may use models for you, "
+                        "or sign in to the fitness app again"
                     ) from None
                 if load and error.code == "permission_denied" and not dropped_load:
                     # The load was refused: the mark expired during a long run, or this

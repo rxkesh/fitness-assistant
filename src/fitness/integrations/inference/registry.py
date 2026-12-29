@@ -1,16 +1,17 @@
+from functools import lru_cache
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import Request
-from r2p_app import IdentityMissing, identity_from_scope
+from r2p_app import IdentityMissing, R2PClient, ServiceKey, identity_from_scope
 
 from fitness.config import Settings, get_settings
-from fitness.errors import UnauthorizedError
+from fitness.errors import ProviderUnavailableError, UnauthorizedError
 from fitness.identity.models import User
 from fitness.integrations.inference.openai_compatible import OpenAICompatibleProvider
 from fitness.integrations.inference.provider import InferenceProvider
 from fitness.integrations.inference.r2p_service import (
     R2PServiceProvider,
-    SignInFirst,
     gateway_base,
     service_client,
 )
@@ -31,17 +32,8 @@ def get_inference_provider(request: Request) -> InferenceProvider | None:
             who = identity_from_scope(request.scope)
         except IdentityMissing:
             raise UnauthorizedError("not signed in through R2P") from None
-        if who.via != "app-token":
-            # A browser session holds no fitness token, so R2P would refuse every call
-            # for them (403 person_not_signed_in). fitness is api-only today (R2P's
-            # registry: exposure "api"), so this does not happen; if it ever gets a
-            # page, its model features ask for the app's sign-in rather than fall back
-            # to a shared key, which would defeat R2P's ADR 0016.
-            return SignInFirst(
-                "model features use the fitness app's own sign-in: sign in to the fitness "
-                "app (R2P's device sign-in) to use them; a sign-in on R2P's web page is "
-                "not enough"
-            )
+        # However they signed in: what counts for R2P is that they started Fitness
+        # (its Apps page, or allowing the app's sign-in; its ADR 0024 and 0026).
         return _for_person(s, who.user_id, who.request_mark, s.inference_load_on_demand, False)
     return _shared(s, s.inference_load_on_demand)
 
@@ -53,7 +45,8 @@ def get_background_inference_provider(user: User | None = None) -> InferenceProv
     which the checks treat as no model).
 
     With the service token, the call is that person's, with no request mark; someone
-    who did not sign in through R2P gets None."""
+    who did not sign in through R2P gets None, and R2P refuses the call for someone
+    who has not started Fitness, or stopped it."""
     s = get_settings()
     if not _configured(s):
         return None
@@ -93,15 +86,48 @@ def _service_token(s: Settings) -> str | None:
 
 
 def _acts_for_people(s: Settings) -> bool:
-    return s.auth_mode == "r2p" and _service_token(s) is not None
+    return s.auth_mode == "r2p" and bool(s.inference_service_token_file or _service_token(s))
+
+
+@lru_cache(maxsize=4)
+def _key(path: str, base_url: str, ca_file: str | None) -> ServiceKey:
+    return ServiceKey(Path(path), lambda token: service_client(base_url, token, ca_file))
+
+
+def service_key() -> ServiceKey | None:
+    """The token fitness keeps in a file and renews, or None: it has none like that."""
+    s = get_settings()
+    if s.auth_mode != "r2p" or not s.inference_service_token_file or not s.inference_base_url:
+        return None
+    return _key(
+        s.inference_service_token_file, gateway_base(s.inference_base_url), s.inference_ca_file
+    )
+
+
+def _client(s: Settings) -> R2PClient:
+    key = service_key()
+    if key is None:
+        return service_client(
+            gateway_base(s.inference_base_url), _service_token(s), s.inference_ca_file
+        )
+    try:
+        client = key.client()
+    except OSError as error:
+        raise ProviderUnavailableError(
+            f"fitness's service token cannot be read: {type(error).__name__}"
+        ) from None
+    if client is None:
+        raise ProviderUnavailableError(
+            "fitness has no service token yet: the operator runs R2P's "
+            "`python -m scripts.site app-key fitness`"
+        )
+    return client
 
 
 def _for_person(
     s: Settings, person: str, mark: str | None, load_on_demand: bool, background: bool
 ) -> InferenceProvider:
-    client = service_client(
-        gateway_base(s.inference_base_url), _service_token(s), s.inference_ca_file
-    ).acting_for(person, request_mark=mark)
+    client = _client(s).acting_for(person, request_mark=mark)
     return R2PServiceProvider(
         client,
         s.inference_model,

@@ -2,6 +2,7 @@
 against r2p-app's fake Gateway."""
 
 import json
+import time
 
 import pytest
 from fastapi import Request
@@ -11,6 +12,7 @@ from fitness.config import get_settings
 from fitness.errors import ProviderUnavailableError
 from fitness.identity.models import User
 from fitness.integrations.inference import r2p_service, registry
+from fitness.integrations.inference.key_keeper import KeyKeeper
 from fitness.integrations.inference.openai_compatible import OpenAICompatibleProvider
 from fitness.integrations.inference.r2p_service import (
     R2PServiceProvider,
@@ -25,11 +27,11 @@ HELLO = [{"role": "user", "content": "How was my week?"}]
 @pytest.fixture
 def gateway(monkeypatch):
     """R2P with fitness registered to call models and load them for its people, its
-    service token in fitness's settings, and alice signed in to the app."""
+    service token in fitness's settings, and alice started it."""
     fake = FakeGateway()
-    fake.register_app("fitness", ["identity"], on_behalf=["inference", "load"])
+    fake.register_app("fitness", ["identity"], on_behalf=["inference", "load"], everyone=True)
     service_token = fake.add_service_token("fitness")
-    fake.alice_app_token = fake.add_token("alice", app_id="fitness")
+    fake.start_app("alice", "fitness")
     settings(
         monkeypatch,
         AUTH_MODE="r2p",
@@ -141,12 +143,12 @@ def test_background_work_skips_someone_r2p_does_not_know(gateway):
     assert registry.get_background_inference_provider(local) is None
 
 
-def test_a_person_without_a_live_app_token_is_asked_to_sign_in(gateway):
-    gateway.revoke(gateway.alice_app_token)
+def test_a_person_who_stopped_fitness_is_asked_to_start_it(gateway):
+    gateway.stop_app("alice", "fitness")
     provider = registry.get_inference_provider(request_from(gateway, "alice"))
     with pytest.raises(SignInRequiredError) as raised:
         provider.complete(HELLO, [])
-    assert raised.value.status == 403 and "sign in" in raised.value.message
+    assert raised.value.status == 403 and "Apps page" in raised.value.message
 
 
 def loads_asked(gateway):
@@ -268,19 +270,50 @@ def test_a_chat_run_tells_the_person_to_sign_in(app, client):
     assert SignInRequiredError.code == "r2p_sign_in_required"
 
 
-def test_a_browser_session_is_asked_for_the_apps_sign_in_without_a_call(gateway):
-    """A browser session holds no fitness token, so R2P would refuse every call for it.
-    fitness is api-only today; if it ever gets a page, model features ask for the
-    app's sign-in, never fall back to a shared key, and other routes still work."""
+def test_a_browser_session_works_as_the_apps_sign_in_does(gateway):
     provider = registry.get_inference_provider(request_from(gateway, "alice", via="session"))
-    with pytest.raises(SignInRequiredError, match="fitness app"):
-        provider.complete(HELLO, [])
-    assert chats(gateway) == [], "nothing is sent that R2P would refuse"
+    provider.complete(HELLO, [])
+    [sent] = chats(gateway)
+    assert sent["x-r2p-on-behalf-of"] == gateway.person("alice").id
 
 
-def test_background_work_for_someone_whose_app_token_lapsed(gateway):
-    """Their next check gets the sign-in error, which the checks treat as no model."""
-    gateway.revoke(gateway.alice_app_token)
+def test_two_people_are_never_mixed_up(gateway):
+    """Each call is the caller's own; one stopping it changes nothing for the other."""
+    gateway.start_app("bob", "fitness")
+    for name in ("alice", "bob"):
+        registry.get_inference_provider(request_from(gateway, name)).complete(HELLO, [])
+    ids = [gateway.person(name).id for name in ("alice", "bob")]
+    assert [h["x-r2p-on-behalf-of"] for h in chats(gateway)] == ids
+    gateway.stop_app("alice", "fitness")
+    with pytest.raises(SignInRequiredError):
+        registry.get_inference_provider(request_from(gateway, "alice")).complete(HELLO, [])
+    registry.get_inference_provider(request_from(gateway, "bob")).complete(HELLO, [])
+
+
+def test_the_token_in_a_file_is_used_and_renewed(gateway, monkeypatch, tmp_path):
+    path = tmp_path / "fitness.token"
+    settings(monkeypatch, INFERENCE_SERVICE_TOKEN="", INFERENCE_SERVICE_TOKEN_FILE=str(path))
+    with pytest.raises(ProviderUnavailableError, match="app-key fitness"):
+        registry.get_inference_provider(request_from(gateway, "alice"))
+    path.write_text(gateway.add_service_token("fitness", days=10))  # taken up as it is
+    registry.get_inference_provider(request_from(gateway, "alice")).complete(HELLO, [])
+
+    keeper = KeyKeeper(interval_seconds=0.01)
+    keeper.start()
+    deadline = time.monotonic() + 20
+    while not registry.service_key().renewed.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    keeper.stop()
+    registry.get_inference_provider(request_from(gateway, "alice")).complete(HELLO, [])
+    tokens = [token for _, token in gateway.built_with]
+    assert len(set(tokens)) == len(tokens) == 2 and len(chats(gateway)) == 2
+    assert registry.service_key().problem is None
+    assert "each person" in registry.describe_route(get_settings())
+
+
+def test_background_work_for_someone_who_stopped_fitness(gateway):
+    """Their next check gets the start-it error, which the checks treat as no model."""
+    gateway.stop_app("alice", "fitness")
     user = User(identity_provider="r2p", subject=gateway.person("alice").id)
     with pytest.raises(ProviderUnavailableError):
         registry.get_background_inference_provider(user).complete(HELLO, [])
