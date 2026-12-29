@@ -290,7 +290,8 @@ a backstop that the docs and the agent's rules describe as such.
 **Thinking is switched off for plan drafting.** With reasoning on, qwen3.8-27b spent
 its whole reply budget (three attempts, 8.5 minutes) deliberating and never wrote the
 plan. `complete(..., think=False)` sends `chat_template_kwargs.enable_thinking=false`;
-a 7-day plan then takes about a minute. Other calls keep the model's default.
+a 7-day plan then takes about a minute. Inkling ignores that name, so
+`reasoning_effort: "none"` goes with it; it still thinks a little, within the limit. Other calls keep the model's default.
 
 **Plans are capped at 14 days, generation at 7,** and a plan repeats at most 8 new
 recipes: realistic for cooking, and it keeps the reply short enough to be reliable.
@@ -337,7 +338,8 @@ more meals). One logged meal is not evidence of under-eating.
 **A weekly review is facts, then rules, then optionally words.** `GET /coaching/week`
 computes facts with the same services as the rest of the API and derives findings by
 rule. `POST /coaching/reviews` stores that snapshot; if a model is available it writes
-a short narrative from the facts alone (no tools, thinking off, 900 tokens). Numbers in
+a short narrative from the facts alone (no tools, thinking off, 4,000 tokens: with 900, Inkling
+spent them all thinking and wrote nothing). Numbers in
 the narrative that appear nowhere in the facts are listed in `unverified_numbers`
 (counts up to 7 are let through). Without a model the review is stored with the facts
 and `narrative: null`. Weeks run Monday to Sunday in the user's timezone.

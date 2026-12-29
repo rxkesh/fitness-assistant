@@ -13,7 +13,10 @@ from fitness.errors import ProviderUnavailableError
 from fitness.identity.models import User
 from fitness.integrations.inference import r2p_service, registry
 from fitness.integrations.inference.key_keeper import KeyKeeper
-from fitness.integrations.inference.openai_compatible import OpenAICompatibleProvider
+from fitness.integrations.inference.openai_compatible import (
+    OpenAICompatibleProvider,
+    request_body,
+)
 from fitness.integrations.inference.r2p_service import (
     R2PServiceProvider,
     SignInRequiredError,
@@ -377,3 +380,15 @@ def test_the_start_line_survives_an_odd_address(gateway):
         line = registry.describe_route(s.model_copy(update={"inference_base_url": url}))
         assert host in line
         assert "pw" not in line
+
+
+def test_thinking_is_turned_off_in_the_words_each_model_knows():
+    """Qwen's template reads the first name, Inkling's the second."""
+
+    def kwargs(think):
+        body = request_body("m", HELLO, [], False, 900, think)
+        return body.get("chat_template_kwargs")
+
+    assert kwargs(False) == {"enable_thinking": False, "reasoning_effort": "none"}
+    assert kwargs(True) == {"enable_thinking": True}
+    assert kwargs(None) is None
