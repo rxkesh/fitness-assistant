@@ -319,7 +319,8 @@ def narrate(provider: InferenceProvider, out: WeekOut) -> tuple[str, str | None]
             {"role": "user", "content": f"<week>\n{json.dumps(facts, indent=1)}\n</week>"},
         ],
         [],
-        max_output_tokens=900,
+        # Room for more than the 170 words: Inkling thinks a little even when told not to.
+        max_output_tokens=4000,
         think=False,
     )
     text = (turn.content or "").strip()

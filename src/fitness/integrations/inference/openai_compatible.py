@@ -105,7 +105,13 @@ def request_body(
             body["tool_choice"] = "required"
     if think is not None:
         # llama.cpp and vLLM pass this to the chat template; others ignore it.
-        body["chat_template_kwargs"] = {"enable_thinking": think}
+        kwargs: dict = {"enable_thinking": think}
+        if not think:
+            # The same switch for Inkling, whose template reads only this one (0.9 unless
+            # told). It still thinks a little at "none". Templates ignore names they do
+            # not know.
+            kwargs["reasoning_effort"] = "none"
+        body["chat_template_kwargs"] = kwargs
     return body
 
 
