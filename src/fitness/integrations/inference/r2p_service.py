@@ -49,7 +49,7 @@ class SignInRequiredError(ProviderUnavailableError):
 class R2PServiceProvider:
     def __init__(
         self,
-        client: R2PClient,
+        client: Callable[[], R2PClient],
         model: str,
         max_output_tokens: int | None = None,
         load_on_demand: bool = False,
@@ -58,9 +58,9 @@ class R2PServiceProvider:
         unmarked: bool = False,
         sleep: Callable[[float], None] | None = None,
     ):
-        """`client` is already `acting_for` the person. `load_on_demand`: ask R2P to
-        load a stopped model, which it allows only with the person's request mark
-        (`client` carries it). `background`: work nobody started, which never loads.
+        """`client()`, asked at each call, is already `acting_for` the person, and carries
+        their request mark. `load_on_demand`: ask R2P to load a stopped model, which it
+        allows only with that mark. `background`: work nobody started, which never loads.
         `unmarked`: loading was wanted but R2P sent no mark (an older Gateway)."""
         self._client = client
         self._model = model
@@ -132,7 +132,7 @@ class R2PServiceProvider:
     def _call(self, name, chat, conversation_id, load, body):
         for attempt in (1, 2):
             try:
-                return self._client.chat_completion(
+                return self._client().chat_completion(
                     name,
                     chat,
                     context=conversation_id,

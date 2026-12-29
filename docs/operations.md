@@ -146,6 +146,7 @@ and for nobody else; Stop on the same page ends that. To move an install:
 1. **R2P first:** its new version deployed, with fitness `everyone = true`. From then
    on model features need the Start, also for people who used fitness before: tap it
    once on the Apps page. Records, plans and logs are not affected.
+   That page needs R2P 0.44.0 or later on the Gateway Pi too, so do both hosts at once.
 2. **This code second**, with its pinned `r2p-app`: stop the service, `git pull`,
    `uv sync`, start it (`scripts/service.sh restart`). There is no migration.
 3. **The key:** in R2P's main checkout, `python -m scripts.site app-key fitness`. Then

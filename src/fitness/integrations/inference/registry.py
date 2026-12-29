@@ -127,9 +127,10 @@ def _client(s: Settings) -> R2PClient:
 def _for_person(
     s: Settings, person: str, mark: str | None, load_on_demand: bool, background: bool
 ) -> InferenceProvider:
-    client = _client(s).acting_for(person, request_mark=mark)
+    # The token is looked at for each call, not here: work that needs no model must go on
+    # when it is missing, and a long run must follow a renewal, which ends the one before.
     return R2PServiceProvider(
-        client,
+        lambda: _client(s).acting_for(person, request_mark=mark),
         s.inference_model,
         max_output_tokens=s.inference_max_output_tokens,
         # R2P loads only with the person's mark; without one, asking would be refused.

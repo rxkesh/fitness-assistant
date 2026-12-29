@@ -293,9 +293,11 @@ def test_two_people_are_never_mixed_up(gateway):
 def test_the_token_in_a_file_is_used_and_renewed(gateway, monkeypatch, tmp_path):
     path = tmp_path / "fitness.token"
     settings(monkeypatch, INFERENCE_SERVICE_TOKEN="", INFERENCE_SERVICE_TOKEN_FILE=str(path))
+    running = registry.get_inference_provider(request_from(gateway, "alice"))
     with pytest.raises(ProviderUnavailableError, match="app-key fitness"):
-        registry.get_inference_provider(request_from(gateway, "alice"))
+        running.complete(HELLO, [])  # only here: what needs no model goes on
     path.write_text(gateway.add_service_token("fitness", days=10))  # taken up as it is
+    running.complete(HELLO, [])
     registry.get_inference_provider(request_from(gateway, "alice")).complete(HELLO, [])
 
     keeper = KeyKeeper(interval_seconds=0.01)
@@ -306,7 +308,8 @@ def test_the_token_in_a_file_is_used_and_renewed(gateway, monkeypatch, tmp_path)
     keeper.stop()
     registry.get_inference_provider(request_from(gateway, "alice")).complete(HELLO, [])
     tokens = [token for _, token in gateway.built_with]
-    assert len(set(tokens)) == len(tokens) == 2 and len(chats(gateway)) == 2
+    assert len(set(tokens)) == len(tokens) == 2 and len(chats(gateway)) == 3
+    running.complete(HELLO, [])  # a run that began before the renewal follows it
     assert registry.service_key().problem is None
     assert "each person" in registry.describe_route(get_settings())
 
