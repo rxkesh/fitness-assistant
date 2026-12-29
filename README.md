@@ -49,11 +49,12 @@ The backend is an ordinary client app of the R2P Gateway
 FITNESS_INFERENCE_BASE_URL=https://r2p-shamu.local/v1
 FITNESS_INFERENCE_CA_FILE=.dev/r2p-browser-root.pem  # the root that signs the Gateway
 FITNESS_INFERENCE_MODEL=Inkling-2-Mini-UD-Q8_K_XL     # R2P's default, always loaded
-FITNESS_INFERENCE_SERVICE_TOKEN=r2ps_...              # fitness's own service token
+FITNESS_INFERENCE_SERVICE_TOKEN_FILE=/home/you/.config/r2p/apps/fitness.token  # fitness's own service token
 ```
 
-- **Token:** behind R2P (R2P mode), fitness's own service token, made by the operator
-  (`r2p-auth service-token create`); each model call goes as the person it is for
+- **Token:** behind R2P (R2P mode), fitness's own service token, in a file R2P's
+  `scripts.site app-key fitness` writes and fitness renews itself; each model call goes
+  as the person it is for, once they started Fitness on R2P's Apps page
   ([operations](docs/operations.md)). Without one (or outside R2P mode),
   `FITNESS_INFERENCE_API_KEY` instead: an R2P API token from its page or from app
   sign-in by code. Either lives only in `.env`, which is git-ignored. The server's

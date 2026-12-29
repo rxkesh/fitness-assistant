@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     # their limits, their right to load models. INFERENCE_API_KEY is then unused. Unset:
     # every call uses INFERENCE_API_KEY, as before. A secret: never logged.
     inference_service_token: SecretStr | None = None
+    # The same token in a file instead, which wins when set: R2P's `scripts.site app-key
+    # fitness` puts it there, a new one is taken up without a restart, and fitness renews
+    # it itself (R2P API 0.47.0), keeping the next one beside it.
+    inference_service_token_file: str | None = None
     agent_action_ttl_days: int = 7
 
     # The user's other calendar: an .ics feed URL (may contain a secret token) or a file

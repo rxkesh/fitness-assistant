@@ -456,13 +456,14 @@ the limits and the right to load a model are theirs, not the operator's.
   token or shared key, host, model, loads), never the token, so the journal shows it.
 - **Built switched off.** With no service token, every call uses
   `FITNESS_INFERENCE_API_KEY` as before, so R2P's side can be switched on first.
-- **Browser sessions ask for the app's sign-in.** R2P's live-token rule names only
-  people who hold a fitness token. fitness is api-only (`exposure = "api"` in R2P's
-  registry), so a browser session never reaches it, and an expired app token is
-  refused by the Gateway before it does. Should fitness get a page, a request with
-  `X-R2P-Via: session` gets the sign-in error on model features, without a call to
-  R2P, and never a shared key. Whether a page should instead offer its own sign-in
-  is a product decision for then.
+- **Whoever started Fitness, however they signed in** (2026-12-28, R2P's ADR 0024 and
+  0026; replaces "browser sessions ask for the app's sign-in"). R2P offers Fitness to
+  every account; what counts is the person's Start on its Apps page, or allowing the
+  app's sign-in, which starts it too. fitness keeps no list of its own: R2P refuses a
+  call for anyone else, and the person is told where to start it.
+- **The token is kept in a file and renewed by fitness** (`ServiceKey` of r2p-app). A
+  small thread looks every 15 minutes, whatever the proactive checks are set to; the
+  next token is on disk before it is used, since using it ends the present one.
 - **No texts.** fitness does not send texts (`notify`): its notices stay in its own
   inbox. The `notify` grant is not asked for.
 
